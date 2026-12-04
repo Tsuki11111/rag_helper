@@ -52,22 +52,19 @@ CASES = [
      "app.agent.subagents.product_kb.application.nodes.node_rrf", "_check_fusion", ""),
     ("BM25 检索：排序、型号与产品过滤",
      "app.lm.bm25_utils", "_check_bm25_ranking", ""),
-    # 无状态化收尾（2026-10-12）：会话历史读写归主 agent —— 子图侧旧用例随行为退役
-    # （「配图经答案节点落库」「生成答案时历史非空」已删；存储层往返两条仍在）
+    # 无状态化（2026-10-12）：会话历史读写归主 agent，切分用例继续守切片本身
     ("切分不丢第一个标题前的内容",
      "app.importing.nodes.node_document_split", "_check_preamble_kept", ""),
     ("切分保留真实标题层级路径",
      "app.importing.nodes.node_document_split", "_check_heading_path", ""),
-    # 无状态化（2026-10-11）：图内中断已退役 —— 认不出产品时**直接结束并返回候选**，
-    # 旧的「中断→恢复三条不变量」用例随机制一起退役，换成这条守着「不再中断」
     # 终稿接地校验（2026-11-18）：确定性高风险 token、事实台账、校验/修复接线；
     # 以及 judge 的 core / unsupported / contradicted 拆分口径。
     ("终稿接地：高风险 token 核对",
      "app.agent.runtime.grounding", "_check_high_risk_tokens", ""),
     ("终稿接地：校验与修复接线",
      "app.agent.runtime.grounding", "_check_grounding_repair", ""),
-    # 检索循环（2026-10-20）：路由/证据回落、改写守卫、作答意图锚、接线。
-    # 四条分别守「不无限循环」「改写不跑偏」「答案不被探针带跑」「循环不会静默失效」
+    # 检索循环（2026-10-20）：下面三条分别守「不无限循环」「改写不跑偏」「预算起点不被重置」。
+    # 接线用例已迁到 tests/unit/test_graph_checks.py。
     ("检索循环：路由与证据回落",
      "app.agent.subagents.product_kb.application.nodes.node_retrieval_gate",
      "_check_gate_routing_and_evidence", ""),
@@ -76,27 +73,15 @@ CASES = [
      "_check_rewrite_guard", ""),
     ("检索循环：整轮预算起点不被子图重置",
      "app.core.budget", "_check_remaining_wall_clock", ""),
-    # 任务状态搬到 Redis 后新加的八条：守「并发写不丢、写路径不是读-改-写、清登记原子、
-    # 换轮不串味、结果类型往返、重置清全、读无副作用不刷 TTL、Redis 挂掉降级到内存」。
-    # 依赖 Redis 的三条（要观察命令/TTL）标了 redis，Redis 不在时 SKIP 而非 FAIL
     # 运行记录（query_runs，评测轨道的输入）：一条纯逻辑判结局映射，一条真跑一遍
     # run_query_graph（打桩图）确认记录**确实落库** —— 后者守的是调用点，不是函数
     ("状态→结局的映射与优先序",
      "app.agent.subagents.product_kb.domain.outcome", "_check_outcome_mapping", ""),
-    # M4-T3：运行记录从服务层（run_query_graph）上移到主 agent 执行函数
-    # 统一入口（主 agent）的护栏：命中拒答、零调用、消息入历史（2026-10-12 ——
-    # 无状态化后护栏的服务对象从检索图上移到主 agent 入口）
-    # 图片 URL 里带空格（文档名带空格时就是这样）不被白名单丢掉 —— 曾让 7 份文档里
-    # 4 份的图全部召回不到，且不报错
-    # 2026-10-14（用户要求）：配图 = 正文编号引用（引用即附、重编号对齐）—— 实测
-    # 「试图」这类巧合图字带出过无关图、长哈希 URL 抄错导致编号全对不上
     # 步骤序号图过滤（2026-10-20 用户反馈）：HAK 180 的蓝色圆形数字徽标
     # 被视觉模型描述成「操作步骤序号」，进入切片与图片目录。判定 + 答案侧兜底各一条
     ("步骤序号图判定（宁漏勿错）",
      "app.utils.image_filter_utils", "_check_step_marker_filter", ""),
-    # 主 agent 转述会漏掉部分「如图 N」——按最终回复的引用再对一次账（裁图+重编号）
-    # 输出护栏：模型被注入带偏、把内部提示词原文吐进答案时整段换成拒答
-    # 提示词注入那一批（2026-10-09）：输入护栏 / 它的接线 / 联网结果的不可信标注
+    # 输入护栏拦下注入写法且不误伤
     ("输入护栏拦下注入写法且不误伤",
      "app.core.input_guard", "_check_input_guard", ""),
     ("敏感主题入口直接拒答且不误伤",
@@ -112,7 +97,6 @@ CASES = [
     # 删会话要顺带清检查点：以前的静默点是「以为删干净了，其实检查点还躺 7 天」
     ("删会话时清掉该会话的检查点",
      "app.agent.api.query_service", "_check_delete_session_checkpoints", "mongo"),
-    # 「找回正等确认的那一轮」随 /pending 端点退役（无状态化后不再有挂起轮，M4-T3）
     # 手写的评测用例集：格式写坏、或 gold 指向已不存在的切片（重导过就会），
     # 都会让 Recall@K 静默算成 0 —— 看起来像「检索变差了」，其实是标注坏了
     ("评测用例集本身没被改坏",
@@ -123,17 +107,6 @@ CASES = [
     # P5 的对抗那一类：认证边界（越权目前只能测到这里）+ 超长输入 + 不超预算
     ("没密钥 / 坏密钥一律 401",
      "app.utils.auth_utils", "_check_auth_required", "mongo"),
-    # 口径变化（M4-T3）：旧版「预算 0 时一个模型都不调」靠检索图的节点边界拦；
-    # 主 agent 的第一次模型调用没有可拦边界，改为守「流消费每步检查、超了即止」的机制
-    # M5 执行流界面：事件的**分层映射**（subgraphs=True 后子图节点才冒得上来）、
-    # 配图的结构化通道（文本通道退役）、「联网」开关的透传接线
-    #（M4-T3 迁移时开关曾静默断线：接口在收、没人读）
-    # M5.1（用户要求）：历史里要能看到执行过程 —— 存储层往返 + 执行函数确实把
-    # 本轮的 step 事件收进了 assistant 消息的 trace 字段
-    # 事件契约（2026-11-10 评审）：HTTP 桥接与 gRPC 各自手写 final 映射，
-    # HTTP 曾漏掉 products；现在两条链路都从 build_final_event 取同一份 payload
-    # final 事件契约与 DeltaBuffer 已迁 pytest：
-    #   tests/regression/test_event_checks.py / test_stream_buffer_checks.py
     # M5.2：主 agent 的图内模型调用没有节点级 retry（M4-T1 的目标未落地）——
     # 2026-10-14 网络抖动两次让整轮直接失败，补上后立此守夜人
     ("主 agent 模型调用接上重试",
@@ -178,8 +151,6 @@ CASES = [
     ("产品名先来先占（导入侧守卫）",
      "app.importing.nodes.node_item_name_recognition",
      "_check_item_name_write_guard", ""),
-    # 话术规范（2026-11-07）：单一来源注入两处「说话」的提示词（主 agent + answer_out），
-    # 只改文件不接线会静默失效
     # 行动能力（2026-11-07）：工具失败分类/只读重试、动作前预检、批量草稿。
     # 三条都是纯打桩，不碰 Java
     ("工具失败分类与只读重试",
@@ -216,7 +187,7 @@ CASES = [
      "scripts.create_collections", "_check_chunks_schema", "milvus"),
     ("切片身份：稳定键与章节定位",
      "app.utils.chunk_identity", "_check_chunk_identity", ""),
-    # 批次 1–3 中已迁到 pytest 的检查不再注册在这里：
+    # 批次 1–5 中已迁到 pytest 的检查不再注册在这里：
     #   tests/unit/test_path_safety.py / test_usage_delta.py / test_minio_prefix.py /
     #   test_clarify_fallback.py / test_catalog_limit.py / test_role_guard.py /
     #   test_import_atomicity.py / test_last_reply_scope.py /
@@ -232,7 +203,7 @@ CASES = [
      "app.core.regression", "_check_config_boundary", ""),
 ]
 
-DEP_CN = {"mongo": "MongoDB", "milvus": "Milvus", "redis": "Redis"}
+DEP_CN = {"mongo": "MongoDB", "milvus": "Milvus"}
 
 # 探活超时。**必须显式设**：pymongo 默认等 30 秒，Mongo 挂着时这一条就把整轮拖成半分钟，
 # 而「跑起来够快」是这张网有人肯用的前提。同样的快失败模式见 mongo_usage_clients / mongo_checkpoint_clients
@@ -253,15 +224,6 @@ def _probe_milvus() -> bool:
     try:
         from app.clients.milvus_clients import get_milvus_client
         return get_milvus_client() is not None
-    except Exception:
-        return False
-
-
-def _probe_redis() -> bool:
-    """任务状态的共享存储（见 app/clients/redis_clients.py）"""
-    try:
-        from app.clients.redis_clients import is_available
-        return is_available()
     except Exception:
         return False
 
@@ -387,11 +349,12 @@ def main(argv=None) -> int:
 
     print("回归用例 · 检查那几个曾经坏过的不变量\n")
 
-    probes = {"mongo": _probe_mongo, "milvus": _probe_milvus, "redis": _probe_redis}
+    probes = {"mongo": _probe_mongo, "milvus": _probe_milvus}
+    used_deps = {dep for *_, dep in CASES}
     deps = {}
     for key, probe in probes.items():
         # 只探实际用到的依赖，省掉没必要的等待
-        deps[key] = probe() if any(c[3] == key for c in CASES) else True
+        deps[key] = probe() if key in used_deps else True
 
     n_pass = n_fail = n_skip = 0
     failures = []
