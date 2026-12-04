@@ -174,7 +174,11 @@ def _s_add(key: str, member: str) -> None:
             p.expire(key, _ttl())
             p.execute()
 
-    _run(redis_op, lambda: _mem_sets.setdefault(key, {}).__setitem__(member, None), f"SADD {key}")
+    def mem_op():
+        # 降级：等价于 Redis 的 SADD（dict 当 set 用，保留插入顺序）
+        _mem_sets.setdefault(key, {})[member] = None
+
+    _run(redis_op, mem_op, f"SADD {key}")
 
 
 def _s_rem(key: str, member: str) -> None:
@@ -183,7 +187,10 @@ def _s_rem(key: str, member: str) -> None:
     def redis_op(c):
         c.srem(key, member)
 
-    _run(redis_op, lambda: _mem_sets.get(key, {}).pop(member, None), f"SREM {key}")
+    def mem_op():
+        _mem_sets.get(key, {}).pop(member, None)
+
+    _run(redis_op, mem_op, f"SREM {key}")
 
 
 def _s_members(key: str) -> List[str]:
@@ -200,7 +207,10 @@ def _h_set(key: str, field: str, value: Any) -> None:
             p.expire(key, _ttl())
             p.execute()
 
-    _run(redis_op, lambda: _mem_hashes.setdefault(key, {}).__setitem__(field, value), f"HSET {key}")
+    def mem_op():
+        _mem_hashes.setdefault(key, {})[field] = value
+
+    _run(redis_op, mem_op, f"HSET {key}")
 
 
 def _h_getall(key: str) -> Dict[str, Any]:
@@ -221,7 +231,10 @@ def _set_str(key: str, value: str) -> None:
     def redis_op(c):
         c.set(key, value, ex=_ttl())
 
-    _run(redis_op, lambda: _mem_strs.__setitem__(key, value), f"SET {key}")
+    def mem_op():
+        _mem_strs[key] = value
+
+    _run(redis_op, mem_op, f"SET {key}")
 
 
 def _get_str(key: str) -> Optional[str]:
