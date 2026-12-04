@@ -28,13 +28,13 @@ import hashlib
 import os
 import re
 import sys
-import unicodedata
 from datetime import datetime
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
 
 from app.core.load_prompt import load_prompt
 from app.conf.storage_config import storage_config
 from app.core.logger import logger
+from app.core.text_utils import cosine, nfkc_casefold
 
 # ── 常量 ──
 
@@ -65,7 +65,7 @@ _status_tool = None
 
 def normalize_question(question: str) -> str:
     """问题归一化：NFKC + casefold + 去空白/零宽 + 去标点。用于去重与生成稳定 id"""
-    text = unicodedata.normalize("NFKC", question or "").casefold()
+    text = nfkc_casefold(question)
     text = _NOISE_RE.sub("", text)
     return _PUNCT_RE.sub("", text)
 
@@ -234,17 +234,6 @@ def collect_gaps(days: float = 7.0, min_count: int = 1,
 
 # ── 聚类 ──
 
-def _cosine(a: Sequence[float], b: Sequence[float]) -> float:
-    if len(a) != len(b):
-        return 0.0
-    dot = sum(x * y for x, y in zip(a, b))
-    norm_a = sum(x * x for x in a) ** 0.5
-    norm_b = sum(y * y for y in b) ** 0.5
-    if norm_a == 0 or norm_b == 0:
-        return 0.0
-    return dot / (norm_a * norm_b)
-
-
 def _single_cluster(gap: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "cluster_id": f"cluster_{gap['gap_id'][4:]}",
@@ -290,7 +279,7 @@ def cluster_gaps(gaps: List[Dict[str, Any]],
         best = None
         best_score = 0.0
         for cluster in clusters:
-            score = _cosine(vector, cluster["_vector"])
+            score = cosine(vector, cluster["_vector"])
             if score > best_score:
                 best, best_score = cluster, score
         if best is not None and best_score >= threshold:

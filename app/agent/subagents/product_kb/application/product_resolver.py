@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import re
-import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Iterable, TypedDict
@@ -24,6 +23,7 @@ from app.conf.milvus_config import milvus_config
 from app.core.bm25 import DEFAULT_B, DEFAULT_K1, BM25Scorer
 from app.core.error_policy import degrade, degrade_dependency
 from app.core.logger import logger
+from app.core.text_utils import nfkc_casefold
 from app.lm.bm25_utils import tokenize
 from app.utils.path_util import PROJECT_ROOT
 
@@ -72,8 +72,7 @@ _VARIANT_ONLY_RE = re.compile(
 
 
 def _norm(text: str) -> str:
-    text = unicodedata.normalize("NFKC", text or "").casefold()
-    return _NORM_RE.sub("", text)
+    return _NORM_RE.sub("", nfkc_casefold(text))
 
 
 def _has_model_token(query: str) -> bool:

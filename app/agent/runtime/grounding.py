@@ -15,7 +15,6 @@
 """
 import json
 import re
-import unicodedata
 from typing import Iterable
 
 from langchain_core.messages import HumanMessage
@@ -27,6 +26,7 @@ from app.core.llm_json import parse_json_object_or_empty
 from app.core.load_prompt import load_prompt
 from app.core.logger import logger
 from app.core.retry import invoke_with_retry
+from app.core.text_utils import nfkc_casefold
 from app.lm.lm_utils import get_llm_client
 
 NODE_NAME = "grounding"
@@ -44,7 +44,7 @@ FALLBACK_UNCOVERED = "本轮资料未覆盖这部分，无法确认。"
 
 
 def _norm(text: str) -> str:
-    text = unicodedata.normalize("NFKC", text or "").casefold()
+    text = nfkc_casefold(text)
     return re.sub(r"[^0-9a-z一-鿿]+", "", text)
 
 

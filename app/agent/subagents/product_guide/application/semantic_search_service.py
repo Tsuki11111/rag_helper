@@ -1,5 +1,4 @@
 """商品语义检索服务：内存索引 + 缓存，依赖通过构造函数注入。"""
-import math
 import threading
 import time
 
@@ -7,6 +6,7 @@ from app.agent.subagents.product_guide.domain.ports import CatalogGateway, Embed
 from app.conf.order_service_config import order_service_config
 from app.conf.product_guide_config import product_guide_config
 from app.core.logger import logger
+from app.core.text_utils import cosine
 
 # 构建失败后的冷却时间：失败通常是商品接口/embedding 暂时不可用，
 # TTL 内每次查询都重试会把延迟放大，而且并发请求会一起打过去。
@@ -42,7 +42,7 @@ class SemanticSearchService:
             logger.warning(f"[semantic_index] 查询向量生成失败：{type(e).__name__}: {e}")
             return []
 
-        scored = [(_cosine(query_vector, vector), product)
+        scored = [(cosine(query_vector, vector), product)
                   for product, vector in zip(products, vectors)]
         scored.sort(key=lambda item: item[0], reverse=True)
         safe_limit = max(1, min(int(limit or product_guide_config.default_limit),
@@ -112,15 +112,6 @@ class SemanticSearchService:
             if isinstance(sku, dict) and sku.get("specText"):
                 parts.append(str(sku["specText"]))
         return " ".join(str(p).strip() for p in parts if p and str(p).strip())
-
-
-def _cosine(a, b) -> float:
-    if not a or not b or len(a) != len(b):
-        return 0.0
-    dot = sum(x * y for x, y in zip(a, b))
-    norm_a = math.sqrt(sum(x * x for x in a))
-    norm_b = math.sqrt(sum(y * y for y in b))
-    return dot / (norm_a * norm_b) if norm_a and norm_b else 0.0
 
 
 def _check_product_semantic_index() -> list:

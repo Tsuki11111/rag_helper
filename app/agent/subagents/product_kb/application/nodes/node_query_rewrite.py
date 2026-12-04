@@ -12,7 +12,6 @@
 """
 import re
 import sys
-import unicodedata
 
 from langchain.messages import HumanMessage
 
@@ -24,6 +23,7 @@ from app.core.llm_json import parse_json_object
 from app.core.load_prompt import load_prompt
 from app.core.logger import logger
 from app.core.retry import invoke_with_retry
+from app.core.text_utils import nfkc_casefold
 from app.lm.lm_utils import get_llm_client
 from app.utils.task_utils import add_done_task, add_running_task
 
@@ -35,7 +35,7 @@ _SEP_RE = re.compile(r"[\s\-_/·.,，。()（）\[\]【】\"'“”‘’?!？�
 
 
 def _normalize(text: str) -> str:
-    return _SEP_RE.sub("", unicodedata.normalize("NFKC", text or "").casefold())
+    return _SEP_RE.sub("", nfkc_casefold(text))
 
 
 def _history_queries(state: QueryGraphState) -> list:

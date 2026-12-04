@@ -14,7 +14,6 @@
 """
 import re
 import sys
-import unicodedata
 from typing import Any, Dict, List
 
 from langchain.messages import HumanMessage, SystemMessage
@@ -29,6 +28,7 @@ from app.core.error_policy import (
 from app.core.input_guard import INPUT_GUARD_ANSWER, check_user_input
 from app.core.retry import invoke_with_retry
 from app.core.logger import logger
+from app.core.text_utils import nfkc_casefold
 from app.lm.lm_utils import get_llm_client
 from app.agent.subagents.product_kb.domain.outcome import SERVICE_UNAVAILABLE_ANSWER
 from app.agent.subagents.product_kb.domain.state import QueryGraphState
@@ -76,8 +76,8 @@ def _keep_history_subject(rewritten_query: str, query: str, history_text: str) -
     history_models = _model_tokens(history_text)
     if not history_models:
         return rewritten
-    norm = lambda t: unicodedata.normalize("NFKC", t).casefold()
-    if {norm(t) for t in _model_tokens(rewritten)} & {norm(t) for t in history_models}:
+    if ({nfkc_casefold(t) for t in _model_tokens(rewritten)}
+            & {nfkc_casefold(t) for t in history_models}):
         return rewritten
     # 历史里最后一次出现的型号最贴近当前轮
     return f"{history_models[-1]} {rewritten}"
