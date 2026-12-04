@@ -12,7 +12,6 @@
 **子图不读写会话历史**（无状态化收尾，2026-10-12）：历史归主 agent，
 本轮上下文由主 agent 在 task 描述里携带。
 """
-import json
 import re
 import sys
 import unicodedata
@@ -20,6 +19,7 @@ from typing import Any, Dict, List
 
 from langchain.messages import HumanMessage, SystemMessage
 
+from app.core.llm_json import parse_json_object
 from app.core.load_prompt import load_prompt
 from app.core.error_policy import (
     CONTENT_REJECTED_ANSWER,
@@ -162,11 +162,8 @@ def step_3_rewrite_query(query: str, history: List[Dict[str, Any]]) -> Dict[str,
         response = invoke_with_retry(client, messages, "改写问题")
         content = (response.content or "").strip()
 
-        # 兜底：部分模型仍会用 ```json 包裹
-        if content.startswith("```"):
-            content = content.replace("```json", "").replace("```", "").strip()
-
-        result = json.loads(content)
+        # 统一剥 ```json 围栏（部分模型仍会包裹）
+        result = parse_json_object(content)
         if not result.get("rewritten_query"):
             result["rewritten_query"] = query
         # 规则守卫：模型丢了历史里的产品型号时补回来（多轮指代最常见的失败，

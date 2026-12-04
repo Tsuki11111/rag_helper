@@ -9,7 +9,6 @@
 
 降级原则：图谱是补充召回，Neo4j 不可用或某批抽取失败都只记日志，**不中断文档导入**。
 """
-import json
 import sys
 from typing import List, Tuple
 
@@ -23,6 +22,7 @@ from app.clients.neo4j_clients import (
     neo4j_enabled,
     write_doc_graph,
 )
+from app.core.llm_json import parse_json_object
 from app.core.load_prompt import load_prompt
 from app.core.error_policy import degrade, degrade_dependency
 from app.core.retry import invoke_with_retry
@@ -94,7 +94,7 @@ def step_3_extract_batch(batch: List[Chunk], item_name: str) -> list:
     ]
     resp = invoke_with_retry(get_llm_client(json_mode=True), messages, "图谱抽取")
     raw = (getattr(resp, "content", "") or "").strip()
-    data = json.loads(raw)
+    data = parse_json_object(raw)
     return data.get("chunks") or []
 
 

@@ -23,6 +23,7 @@ from langchain_core.messages import HumanMessage
 from app.conf.grounding_config import grounding_config
 from app.conf.lm_config import lm_config
 from app.core.budget import remaining_wall_clock
+from app.core.llm_json import parse_json_object_or_empty
 from app.core.load_prompt import load_prompt
 from app.core.logger import logger
 from app.core.retry import invoke_with_retry
@@ -166,17 +167,6 @@ def _should_verify(reply: str, ledger: list, issues: list) -> bool:
     return bool(tool_entries) and len(reply) >= grounding_config.min_reply_chars
 
 
-def _parse_json_object(content: str) -> dict:
-    content = (content or "").strip()
-    if content.startswith("```"):
-        content = content.replace("```json", "").replace("```", "").strip()
-    try:
-        result = json.loads(content)
-    except Exception:
-        return {}
-    return result if isinstance(result, dict) else {}
-
-
 def _verify_llm(question: str, ledger_text: str, reply: str) -> dict:
     """调 flash 校验；失败返回 error，不抛异常（fail-open 由调用方处理）"""
     try:
@@ -191,7 +181,7 @@ def _verify_llm(question: str, ledger_text: str, reply: str) -> dict:
                              ledger=ledger_text, reply=reply or "")
         response = invoke_with_retry(
             client, [HumanMessage(content=prompt)], "校验回答依据")
-        data = _parse_json_object(response.content)
+        data = parse_json_object_or_empty(response.content)
         raw_items = data.get("unsupported") or []
         unsupported = []
         for item in raw_items[:20] if isinstance(raw_items, list) else []:
@@ -232,7 +222,7 @@ def _repair_llm(question: str, ledger_text: str, reply: str, unsupported: list) 
         )
         response = invoke_with_retry(
             client, [HumanMessage(content=prompt)], "修复回答依据")
-        data = _parse_json_object(response.content)
+        data = parse_json_object_or_empty(response.content)
         return str(data.get("reply") or "").strip()
     except Exception as e:
         logger.warning(f"[{NODE_NAME}] 回答修复调用失败（降级）：{type(e).__name__}: {e}")

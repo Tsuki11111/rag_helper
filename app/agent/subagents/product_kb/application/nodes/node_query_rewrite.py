@@ -10,7 +10,6 @@
 2. 不得与历史检索词重复（规范化后比较）
 3. 长度不得超过原问题的两倍（下限 60 字符，给标准名留空间）
 """
-import json
 import re
 import sys
 import unicodedata
@@ -21,6 +20,7 @@ from app.agent.subagents.product_kb.domain.state import (
     QueryGraphState,
     resolve_retrieval_query,
 )
+from app.core.llm_json import parse_json_object
 from app.core.load_prompt import load_prompt
 from app.core.logger import logger
 from app.core.retry import invoke_with_retry
@@ -99,11 +99,7 @@ def _llm_rewrite(state: QueryGraphState) -> str:
         response = invoke_with_retry(
             client, [HumanMessage(content=prompt)], "改写检索词")
         content = (response.content or "").strip()
-        if content.startswith("```"):
-            content = content.replace("```json", "").replace("```", "").strip()
-        result = json.loads(content)
-        if not isinstance(result, dict):
-            return ""
+        result = parse_json_object(content)
         return str(result.get("query") or "").strip()
     except Exception as e:
         logger.warning(

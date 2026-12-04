@@ -15,7 +15,6 @@
 ⚠️ 它不是评估体系里的 LLM-as-Judge（P3）：判定结果只用于控制流，
 **不得拿去算检索质量指标**（见 HANDOFF §3.52 与 evolution-plan §8）。
 """
-import json
 import sys
 
 from langchain.messages import HumanMessage
@@ -26,6 +25,7 @@ from app.agent.subagents.product_kb.domain.state import (
 )
 from app.conf.pipeline_config import pipeline_config
 from app.core.budget import remaining_wall_clock
+from app.core.llm_json import parse_json_object
 from app.core.load_prompt import load_prompt
 from app.core.logger import logger
 from app.core.retry import invoke_with_retry
@@ -76,15 +76,6 @@ def _evidence_brief(docs: list) -> str:
     return "\n\n".join(parts) or "（无）"
 
 
-def _parse_json_object(content: str) -> dict:
-    """剥掉 ```json 外壳后解析；形状不对返回空 dict（调用方按 fail-open 处理）"""
-    content = (content or "").strip()
-    if content.startswith("```"):
-        content = content.replace("```json", "").replace("```", "").strip()
-    result = json.loads(content)
-    return result if isinstance(result, dict) else {}
-
-
 def _llm_verdict(state: QueryGraphState, docs: list) -> dict:
     """
     调 LLM 判充分性。
@@ -105,7 +96,7 @@ def _llm_verdict(state: QueryGraphState, docs: list) -> dict:
         client = get_llm_client(json_mode=True)
         response = invoke_with_retry(
             client, [HumanMessage(content=prompt)], "判定检索充分性")
-        result = _parse_json_object(response.content)
+        result = parse_json_object(response.content)
         verdict = str(result.get("verdict") or "").strip().lower()
         if verdict not in ("sufficient", "retry"):
             logger.warning(

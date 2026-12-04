@@ -33,6 +33,7 @@ import yaml
 
 from app.conf.judge_config import judge_config
 from app.conf.lm_config import lm_config
+from app.core.llm_json import strip_json_fence
 from app.core.load_prompt import load_prompt
 from app.core.logger import logger
 from app.utils.path_util import PROJECT_ROOT
@@ -143,10 +144,7 @@ def build_judge_messages(question: str, evidence: Iterable[dict], answer: str) -
 
 
 def _extract_json(raw: str) -> dict:
-    text = _clean_db(raw).strip()
-    if text.startswith("```"):
-        text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
-        text = re.sub(r"\s*```$", "", text)
+    text = strip_json_fence(_clean_db(raw))
     start = text.find("{")
     if start < 0:
         raise JudgeParseError("judge 输出里没有 JSON 对象")
