@@ -261,7 +261,8 @@ except Exception as exc:
 | 顺带修复 | `9116f2b` | `agent_pb2_grpc.py` 的 RPC 注释乱码（protoc 按 GBK 读 UTF-8 proto 所致），从 proto 重新生成 |
 | 第三批审查收尾 | `375abcb`（测试）+ `4592f04`（注释）+ `a5e33c7`（文档） | `pytest -q` 155 / 22；`app.core.regression` 42 / 7 / 0 |
 | 知识缺口顶层 no_match | `614dd5a` | 全部子图派发都 no_match 时提升为顶层结局，见 HANDOFF §3.132；`pytest -q` 156 / 22 |
-| 第 4 批 #30 测试跳过语义 | 本提交 | `__SKIP__` 语义收口到 `tests/conftest.py` 的 `assert_passed` fixture，7 个检查入口复用；`pytest -q` 157 / 22，见 HANDOFF §3.133 |
+| 第 4 批 #30 测试跳过语义 | `1fee827` | `__SKIP__` 语义收口到 `tests/conftest.py` 的 `assert_passed` fixture，7 个检查入口复用；`pytest -q` 157 / 22，见 HANDOFF §3.133 |
+| 框架复用审计 | `0fb6136` `1a53808` `710d5da` `eea9f0c` `edbfe08` `0365ac2` | 6 项重复实现收口：LLM JSON 解析、死限速器、BM25 打分、熔断窗口、文本工具、依赖探活；`pytest -q` 169 / 22；`app.core.regression` 42 / 7 / 0；见 HANDOFF §3.134 |
 
 第 3 批每项都按复核意见先补测试再动结构；`capture_evidence` 接线、返回键集、
 解析器键集、切片字段读取、运行记录字段、重试退避序列都有自动断言。

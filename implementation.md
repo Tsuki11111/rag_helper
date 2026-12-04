@@ -2334,6 +2334,7 @@ Ragas/DeepEval 属于「离线指标库」，当前 gold 集与断言还没到�
 | 记账 / 预算 / 重试 | [usage_tracker.py](app/core/usage_tracker.py) / [budget.py](app/core/budget.py) / [retry.py](app/core/retry.py) |
 | 错误分级 / 护栏 | [error_policy.py](app/core/error_policy.py) / [input_guard.py](app/core/input_guard.py) |
 | 日志 / 查询 | [logger.py](app/core/logger.py) / [log_query.py](app/core/log_query.py) |
+| 公共小工具 | [llm_json.py](app/core/llm_json.py) / [text_utils.py](app/core/text_utils.py) / [bm25.py](app/core/bm25.py) / [unavailable_window.py](app/core/unavailable_window.py) / [dependency_probe.py](app/core/dependency_probe.py) |
 | 会话 / 运行记录 | [mongo_history_clients.py](app/clients/mongo_history_clients.py) / [mongo_run_clients.py](app/clients/mongo_run_clients.py) |
 | 检查点 / 任务状态 | [mongo_checkpoint_clients.py](app/clients/mongo_checkpoint_clients.py) / [task_utils.py](app/utils/task_utils.py) |
 | 回归 / 评估 | [regression.py](app/core/regression.py) / [tests/](tests/) / [app/eval/cases.py](app/eval/cases.py) / [app/eval/judge.py](app/eval/judge.py) / [app/eval/runner.py](app/eval/runner.py) / [app/eval/case_store.py](app/eval/case_store.py) / [eval/cases.yaml](eval/cases.yaml) |

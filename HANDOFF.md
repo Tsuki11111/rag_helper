@@ -5102,6 +5102,49 @@ error），子图 `judge_outcome` 判的 `no_match` 只留在 `sub_outcomes[].ou
 
 **验证**：`pytest -q` 157 passed / 22 skipped；`app.core.regression` 42 通过 / 7 跳过 / 0 失败。
 
+### 3.134 框架复用审计与重复实现收口（2026-12-04）
+
+**背景**：用户要求检查「框架已有模块却自己手写底层实现」的现象。逐个在 venv 里
+实测了候选框架 API，结论分三档：该收口的重复实现、重复但属合理定制、框架能力
+本身不满足需求。
+
+**实测事实**（langchain 1.3 / langchain-core 当前版本）：`parse_json_markdown`
+可用；`InMemoryRateLimiter` 可用（仅 `langchain_core.rate_limiters`，Redis 版不在 core）；
+`BM25Retriever` 需要新依赖 `rank_bm25`（当前未装）；`DashScopeEmbeddings` 不支持
+`output_type` / `dimension` / sparse；`langchain-community` 已 sunset。
+
+**已收口**（每项独立提交）：
+
+1. **LLM JSON 解析** `0fb6136`：原先 5 处各自剥 ```json 围栏再 `json.loads`，
+   统一为 `app/core/llm_json.py`（`strip_json_fence` / 严格 `parse_json_object` /
+   fail-open 的 `parse_json_object_or_empty`）。没用框架的 `parse_json_markdown`：
+   它会尝试自动修复坏 JSON、掩盖真实解析错误，项目要的是「只剥围栏、保持严格」。
+   `node_import_kg` 顺带补上围栏兜底（此前模型带围栏时该批静默为空）。
+2. **死限速器** `1a53808`：`app/utils/rate_limit_utils.py` 唯一调用点早已注释，
+   整块删除。将来要限速可给 ChatOpenAI 传框架的 `rate_limiter=InMemoryRateLimiter(...)`，
+   不必自维护滑动窗口。
+3. **BM25 打分** `710d5da`：知识库切片索引与产品目录候选各写一份 Okapi 公式，
+   抽 `app/core/bm25.py` 的 `BM25Scorer`（纯标准库），两处复用；
+   不引入 `rank_bm25`（新依赖，且我们的「中文单字 + 相邻二字」切词方案它接不住）。
+4. **熔断窗口** `eea9f0c`：Mongo 检查点 / 运行记录 / 用量账本、Redis 四处各自的
+   `_unavailable_until` 时间戳，统一为 `app/core/unavailable_window.py` 的
+   `UnavailableWindow`（`is_open` / `trip` / `reset`）。
+5. **文本工具** `edbfe08`：五处 NFKC + casefold 与两处余弦相似度收口到
+   `app/core/text_utils.py`（`nfkc_casefold` / `cosine`）；各模块自己的标点清理不变。
+6. **依赖探活** `0365ac2`：conftest 与 `app/core/regression.py` 各有一份
+   Mongo / Milvus 探活，统一为 `app/core/dependency_probe.py`，返回「不可用原因」
+   字符串（空串 = 可用）。49 条 CASES 全量迁 pytest 仍是单独排期的事。
+
+**审计后保留的「合理定制」**（别再当重复实现来改）：
+embedding / rerank 的直接 HTTP 封装（框架类不满足 output_type / dimension / sparse，
+且 community 包已 sunset）；`_RetryingChatOpenAI` 与 `invoke_with_retry`（框架没有
+按 FATAL / 可重试 / 降级分级的统一策略）；`UsageAccumulator` 与成本估算（账本口径
+是项目特有）；自定义 RRF（框架 `EnsembleRetriever` 不满足四路 + 权重 + 去重口径）；
+Markdown 标题解析与切片（带章节路径 / 父子标题 / 进度上报，属业务结构）。
+
+**验证**：全量 `pytest -q` 169 passed / 22 skipped；`app.core.regression`
+42 通过 / 7 跳过 / 0 失败；每个提交 `ruff` 均无新增告警（既有 F401 / E741 保持原样）。
+
 ## 4. 已知陷阱（踩过的坑，务必注意）
 
 
