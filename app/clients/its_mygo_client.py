@@ -46,7 +46,8 @@ def _transient_message(read_only: bool) -> str:
 def _retry_pause(attempt: int, attempts: int) -> bool:
     """还有剩余次数就退避并让调用方 continue；用尽返回 False，由调用方给 transient 错误。
 
-    三处暂时性故障分支（超时 / HTTP 5xx / body code 5xx）共用这一份收尾逻辑。
+    三处暂时性故障分支（超时/传输异常、429/5xx 状态码、body code 429/5xx）
+    共用这一份收尾逻辑。
     """
     if attempt < attempts:
         time.sleep(RETRY_BACKOFF_SEC * attempt)
@@ -145,7 +146,8 @@ def _check_tool_failure_policy() -> list:
 
     problems = []
     real_post, real_get, real_sleep = httpx.post, httpx.get, time.sleep
-    time.sleep = lambda s: None      # 重试退避不真等
+    sleeps: list = []
+    time.sleep = lambda s: sleeps.append(s)      # 重试退避不真等，但记下序列
 
     class _Resp:
         def __init__(self, status=200, body=None):
@@ -175,9 +177,13 @@ def _check_tool_failure_policy() -> list:
             return _Resp()
 
         httpx.post = _flaky
+        sleeps.clear()
         data, err = call("/internal/agent/orders/query", {"orderNo": "X"}, read_only=True)
         if state["n"] != expected_read_calls:
             problems.append(f"只读重试次数不对：期望 {expected_read_calls} 次，实为 {state['n']} 次")
+        # 退避序列写死：helper 的方向写反（该睡不睡 / 该停不停）在这里暴露
+        if [round(s, 3) for s in sleeps] != [0.3, 0.6]:
+            problems.append(f"只读重试的退避序列不对：{sleeps!r}")
         if err or not data:
             problems.append(f"只读重试成功后仍报错：{err!r}")
 
@@ -203,9 +209,12 @@ def _check_tool_failure_policy() -> list:
             raise httpx.ReadTimeout("timeout")
 
         httpx.post = _write_timeout
+        sleeps.clear()
         data, err = call("/internal/agent/actions/order", {"items": []})
         if state["n"] != 1:
             problems.append(f"写操作不应重试：期望 1 次，实为 {state['n']} 次")
+        if sleeps:
+            problems.append(f"写操作失败不该退避等待：{sleeps!r}")
         if "没有提交成功" not in (err or ""):
             problems.append(f"写操作失败文案缺少「没有提交成功」：{err!r}")
 
