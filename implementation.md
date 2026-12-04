@@ -1020,7 +1020,9 @@ Service + Protocol + 构造注入；图型 agent 的节点仍是 LangGraph 直�
 7. **收尾**：合并子图配图、单次派发时按最终回复引用裁图、
    回复 + images + trace 存 `chat_message`、**首次作答写答案锚点（SETNX，
    后续轮次只读不覆盖）**、写 `query_runs`、发 final、
-   返回 `{run_id, reply, outcome, usage, images, web_only}`。
+   返回 `TURN_RESULT_FIELDS` 固定键集（`app/agent/runtime/events.py::build_turn_result`）：
+   run_id / reply / outcome / error / usage_text / usage / images / products / forms /
+   web_only / sub_outcomes / grounding。
 
 **答案锚点为什么固定在「首次回答」**：重复提问时把上一次答案再传给下一轮，
 会形成「传话游戏」——每轮在上次文本上微调，多轮后越漂越远。锚点用 SETNX

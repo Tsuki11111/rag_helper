@@ -61,6 +61,7 @@ from app.agent.subagents.product_guide.infrastructure.card_sink import (
     reset_product_cards,
     set_product_cards,
 )
+from app.agent.runtime.events import build_turn_result
 from app.agent.runtime.grounding import ground_reply
 from app.agent.runtime.answer_reconcile import (
     _merge_products,
@@ -574,15 +575,14 @@ def _run_internal_event(session_id: str, event: str, payload: str,
         parsed = _parse_promotion_payload(payload)
         if parsed.get("error"):
             emit({"type": "error", "detail": f"智能推广写入失败：{parsed['error']}"})
-            return {"run_id": run_id, "reply": "", "outcome": "error",
-                    "error": parsed["error"]}
+            return build_turn_result(outcome="error", run_id=run_id, error=parsed["error"])
         text, cards = parsed["text"], parsed["cards"]
         _safe_save(session_id, "assistant", text, products=cards,
                    user_id=user_id, tenant_id=tenant_id)
         emit({"type": "final", "text": text, "products": cards})
         logger.info(f"[{NODE_NAME}] 智能推广已写入客服会话：{len(cards)} 件商品")
-        return {"run_id": run_id, "reply": text, "outcome": "internal_event",
-                "products": cards}
+        return build_turn_result(
+            outcome="internal_event", run_id=run_id, reply=text, products=cards)
 
     runners = {
         "urge-shipment-confirmed": (run_urge_shipment, "催发货"),
@@ -593,7 +593,7 @@ def _run_internal_event(session_id: str, event: str, payload: str,
         detail = f"未知内部事件：{event}"
         logger.warning(f"[{NODE_NAME}] {detail}")
         emit({"type": "error", "detail": detail})
-        return {"run_id": run_id, "reply": "", "outcome": "error", "error": detail}
+        return build_turn_result(outcome="error", run_id=run_id, error=detail)
 
     label = "下单确认" if event == "order-confirmed" else entry[1]
     try:
@@ -614,12 +614,12 @@ def _run_internal_event(session_id: str, event: str, payload: str,
                 action_no=str(data.get("actionNo") or ""),
             )
         emit({"type": "final", "text": reply})
-        return {"run_id": run_id, "reply": reply, "outcome": "internal_event"}
+        return build_turn_result(outcome="internal_event", run_id=run_id, reply=reply)
     except Exception as e:
         detail = f"{type(e).__name__}: {e}"
         logger.error(f"[{NODE_NAME}] {label}执行失败：{detail}", exc_info=True)
         emit({"type": "error", "detail": f"{label}执行失败"})
-        return {"run_id": run_id, "reply": "", "outcome": "error", "error": detail}
+        return build_turn_result(outcome="error", run_id=run_id, error=detail)
 
 
 @dataclass
@@ -654,9 +654,8 @@ def _run_guard_branch(ctx: _TurnContext, guard_reason: str) -> dict:
         "answer_chars": len(INPUT_GUARD_ANSWER), "sub_outcomes": [],
         "done_list": [], "degraded_list": [], "ts": time.time(),
     })
-    return {"run_id": ctx.run_id, "reply": INPUT_GUARD_ANSWER,
-            "outcome": "blocked", "usage_text": "", "usage": {},
-            "sub_outcomes": []}
+    return build_turn_result(
+        outcome="blocked", run_id=ctx.run_id, reply=INPUT_GUARD_ANSWER)
 
 
 def _run_safety_branch(ctx: _TurnContext, reason: str) -> dict:
@@ -676,9 +675,8 @@ def _run_safety_branch(ctx: _TurnContext, reason: str) -> dict:
         "answer_chars": len(SENSITIVE_REFUSAL_ANSWER), "sub_outcomes": [],
         "done_list": [], "degraded_list": [], "ts": time.time(),
     })
-    return {"run_id": ctx.run_id, "reply": SENSITIVE_REFUSAL_ANSWER,
-            "outcome": "rejected", "usage_text": "", "usage": {},
-            "sub_outcomes": []}
+    return build_turn_result(
+        outcome="rejected", run_id=ctx.run_id, reply=SENSITIVE_REFUSAL_ANSWER)
 
 
 def _run_form_branch(ctx: _TurnContext, form_result: dict) -> dict:
@@ -717,9 +715,7 @@ def _run_form_branch(ctx: _TurnContext, form_result: dict) -> dict:
         "degraded_list": [] if ok else [f"form:{kind}"],
         "ts": time.time(),
     })
-    return {"run_id": ctx.run_id, "reply": reply, "outcome": "answered",
-            "error": "", "usage_text": "", "usage": {}, "images": [],
-            "products": [], "web_only": False, "forms": [], "sub_outcomes": []}
+    return build_turn_result(outcome="answered", run_id=ctx.run_id, reply=reply)
 
 
 def _build_messages(session_id: str, user_id: str, message: str) -> list:
@@ -915,11 +911,11 @@ def _finalize_turn(ctx: _TurnContext, turn: dict) -> dict:
         "done_list": [], "degraded_list": [],
         "usage": acc.summary(), "ts": time.time(),
     })
-    return {"run_id": ctx.run_id, "reply": reply, "outcome": outcome,
-            "error": error_msg, "usage_text": acc.text(), "usage": acc.summary(),
-            "images": images, "products": products, "forms": forms,
-            "web_only": web_only, "sub_outcomes": sub_outcomes,
-            "grounding": grounding}
+    return build_turn_result(
+        outcome=outcome, run_id=ctx.run_id, reply=reply, error=error_msg,
+        usage_text=acc.text(), usage=acc.summary(), images=images,
+        products=products, forms=forms, web_only=web_only,
+        sub_outcomes=sub_outcomes, grounding=grounding)
 
 
 def _run_conversation(ctx: _TurnContext) -> dict:
@@ -960,8 +956,8 @@ def run_main_agent(session_id: str, message: str, on_event=None,
       —— HTTP 推 SSE、gRPC 映射 Event、CLI 渲染灰字，三个消费者同一份原料；
       `final` 事件带结构化配图 `images`（M5）与商品卡 `products`（M11）
 
-    具体分支已拆到 `_run_guard_branch` / `_run_form_branch` / `_run_conversation`，
-    本函数只做身份校验与路由。
+    具体分支已拆到 `_run_internal_event` / `_run_guard_branch` / `_run_safety_branch` /
+    `_run_form_branch` / `_run_conversation`，本函数只做身份校验与路由。
 
     :param tenant_id: 调用方租户（记账归因；HTTP / gRPC 层从身份取，CLI 不传）
     :param user_id: 平台顾客 ID（gRPC metadata 的 `x-user-id`）—— 归因留位，
@@ -983,7 +979,10 @@ def run_main_agent(session_id: str, message: str, on_event=None,
       默认 False（与旧行为一致，只推 final）；前端「流式输出」开关打开时为 True。
     :param form_result: 会话内表单回传 `{form_id, values}`（2026-11-07）。
       非空时**不跑主 agent、不烧模型**：校验表单 → 按 form_type 直接调工具 → 回复走 final。
-    :return: {"run_id", "reply", "outcome", "usage_text", "usage", "images", "web_only", "forms"}
+    :return: 固定键集的 dict（`events.TURN_RESULT_FIELDS`）：run_id / reply / outcome /
+      error / usage_text / usage / images / products / forms / web_only /
+      sub_outcomes / grounding。各分支统一由 `events.build_turn_result` 构造，键永远
+      齐全；outcome 取 answered / blocked / rejected / paused / error / internal_event。
     """
     run_id = run_id or uuid.uuid4().hex[:16]
 

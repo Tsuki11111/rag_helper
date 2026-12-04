@@ -997,6 +997,62 @@ def _check_invoke_rag_subgraph_accounting() -> list:
     return problems
 
 
+def _check_turn_result_branches() -> list:
+    """
+    离线自测：护栏 / 敏感主题 / 内部事件分支的返回值走统一契约
+
+    这三条分支原先各拼一份 dict、键集合互不相同，且只有 Mongo 门控用例覆盖。
+    打桩落库与运行记录后直接调分支函数，断言键集等于 TURN_RESULT_FIELDS、
+    outcome 正确、固定拒答文案没丢。
+
+    :return: 问题描述列表，空表示通过
+    """
+    from app.agent.runtime.events import TURN_RESULT_FIELDS
+
+    problems = []
+    real_save, real_run = _ma._safe_save, _ma.save_query_run
+    _ma._safe_save = lambda *a, **k: None
+    _ma.save_query_run = lambda *a, **k: None
+    ctx = _TurnContext(session_id="selftest_turn_result", message="自测问题",
+                       run_id="rt_guard", emit=lambda ev: None)
+    try:
+        cases = {
+            "guard": _run_guard_branch(ctx, "伪造 role"),
+            "safety": _run_safety_branch(ctx, "政策敏感主题"),
+            "promotion_error": _run_internal_event(
+                ctx.session_id, "promotion-push", "not-json",
+                None, None, "rt_promo", ctx.emit),
+            "unknown_event": _run_internal_event(
+                ctx.session_id, "no-such-event", "{}",
+                None, None, "rt_unknown", ctx.emit),
+        }
+    except Exception as e:
+        problems.append(f"跑分支时抛异常：{type(e).__name__}: {e}")
+        return problems
+    finally:
+        _ma._safe_save, _ma.save_query_run = real_save, real_run
+
+    expect_outcome = {"guard": "blocked", "safety": "rejected",
+                      "promotion_error": "error", "unknown_event": "error"}
+    for name, got in cases.items():
+        missing = set(TURN_RESULT_FIELDS) - set(got)
+        if missing:
+            problems.append(f"{name} 分支键集不完整，缺 {sorted(missing)}")
+        if got.get("outcome") != expect_outcome[name]:
+            problems.append(f"{name} 分支 outcome 不对：{got.get('outcome')!r}")
+        if not got.get("run_id"):
+            problems.append(f"{name} 分支没带 run_id")
+    if cases["guard"].get("reply") != INPUT_GUARD_ANSWER:
+        problems.append("护栏分支的回复不是固定拒答")
+    if cases["safety"].get("reply") != SENSITIVE_REFUSAL_ANSWER:
+        problems.append("敏感主题分支的回复不是固定拒答")
+    if not cases["promotion_error"].get("error"):
+        problems.append("推广 payload 非法时没带错误说明")
+    if not cases["unknown_event"].get("error"):
+        problems.append("未知内部事件没带错误说明")
+    return problems
+
+
 PURE_CHECKS = [
     ("_check_history_product_context", _check_history_product_context),
     ("_check_fact_ledger", _check_fact_ledger),
@@ -1015,6 +1071,7 @@ PURE_CHECKS = [
     ("_check_tone_guide_wired", _check_tone_guide_wired),
     ("_check_rag_task_outcome_shape", _check_rag_task_outcome_shape),
     ("_check_invoke_rag_subgraph_accounting", _check_invoke_rag_subgraph_accounting),
+    ("_check_turn_result_branches", _check_turn_result_branches),
 ]
 
 MONGO_CHECKS = [
