@@ -35,7 +35,7 @@ import os
 import sys
 import time
 
-from app.conf.storage_config import storage_config
+from app.core.dependency_probe import milvus_problem, mongo_problem
 from app.core.logger import logger
 
 # 用例清单：(显示名, 模块路径, 函数名, 依赖)
@@ -205,28 +205,6 @@ CASES = [
 
 DEP_CN = {"mongo": "MongoDB", "milvus": "Milvus"}
 
-# 探活超时。**必须显式设**：pymongo 默认等 30 秒，Mongo 挂着时这一条就把整轮拖成半分钟，
-# 而「跑起来够快」是这张网有人肯用的前提。同样的快失败模式见 mongo_usage_clients / mongo_checkpoint_clients
-PROBE_TIMEOUT_MS = 1500
-
-
-def _probe_mongo() -> bool:
-    from pymongo import MongoClient
-    try:
-        MongoClient(storage_config.mongo_url,
-                    serverSelectionTimeoutMS=PROBE_TIMEOUT_MS).admin.command("ping")
-        return True
-    except Exception:
-        return False
-
-
-def _probe_milvus() -> bool:
-    try:
-        from app.clients.milvus_clients import get_milvus_client
-        return get_milvus_client() is not None
-    except Exception:
-        return False
-
 
 def _iter_routes(router):
     """展开 FastAPI 的 _IncludedRouter（0.141 起 include_router 是惰性挂载）。"""
@@ -349,12 +327,12 @@ def main(argv=None) -> int:
 
     print("回归用例 · 检查那几个曾经坏过的不变量\n")
 
-    probes = {"mongo": _probe_mongo, "milvus": _probe_milvus}
+    probes = {"mongo": mongo_problem, "milvus": milvus_problem}
     used_deps = {dep for *_, dep in CASES}
     deps = {}
     for key, probe in probes.items():
-        # 只探实际用到的依赖，省掉没必要的等待
-        deps[key] = probe() if key in used_deps else True
+        # 只探实际用到的依赖，省掉没必要的等待；探活返回空串表示可用
+        deps[key] = (not probe()) if key in used_deps else True
 
     n_pass = n_fail = n_skip = 0
     failures = []
