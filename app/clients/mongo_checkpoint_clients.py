@@ -18,7 +18,6 @@ Mongo 恢复后下一次运行会自动换回真 saver（`get_checkpointer` 自�
 改用内存 saver —— 不至于一直撞同一堵墙到重启。
 """
 import os
-import time
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
@@ -28,6 +27,7 @@ from pymongo.errors import PyMongoError
 
 from app.conf.storage_config import storage_config
 from app.core.logger import logger
+from app.core.unavailable_window import UnavailableWindow
 
 # 检查点保留时长。state 里带着四路召回回来的切片正文，一次问答约 8 次检查点、几百 KB，
 # 所以 TTL 不是可有可无的 —— 不设就会无上限增长
@@ -46,8 +46,8 @@ KIND_MEMORY = "memory"
 
 _saver: BaseCheckpointSaver | None = None
 _saver_kind: str | None = None
-# 熔断截止时间戳（time.time()）；0 表示没在熔断
-_unavailable_until = 0.0
+# 连接失败后的熔断窗口：期内直接用内存 saver，不再去撞连接超时
+_cooldown = UnavailableWindow(CONNECT_FAILURE_COOLDOWN_SEC)
 
 
 def graph_config(thread_id: str) -> dict:
@@ -90,10 +90,10 @@ def note_checkpointer_failure(exc: BaseException) -> None:
     没有这一步的话，Mongo 跑着跑着挂了会让每一轮问答都撞同一堵墙，
     直到进程重启才恢复。
     """
-    global _saver, _saver_kind, _unavailable_until
+    global _saver, _saver_kind
     if not _is_mongo_error(exc):
         return
-    _unavailable_until = time.time() + CONNECT_FAILURE_COOLDOWN_SEC
+    _cooldown.trip()
     if _saver_kind == KIND_MONGO:
         _saver = None            # 丢掉坏掉的 saver，下次重建
         _saver_kind = None
@@ -112,10 +112,10 @@ def get_checkpointer() -> tuple[BaseCheckpointSaver, str]:
 
     内存 saver 只在本进程内有效：重启即失效，也就是说降级那段时间的中断/续跑不可用。
     """
-    global _saver, _saver_kind, _unavailable_until
+    global _saver, _saver_kind
 
     # 熔断期内：上次刚失败过，直接给内存 saver，不再去撞连接超时
-    if _saver_kind == KIND_MEMORY and time.time() < _unavailable_until:
+    if _saver_kind == KIND_MEMORY and _cooldown.is_open():
         return _saver, KIND_MEMORY
     # 已经是真 saver 且没被判定失败过：一直用它
     if _saver_kind == KIND_MONGO:
@@ -124,12 +124,12 @@ def get_checkpointer() -> tuple[BaseCheckpointSaver, str]:
     try:
         _saver = _build_mongo_saver()
         _saver_kind = KIND_MONGO
-        _unavailable_until = 0.0
+        _cooldown.reset()
         logger.info(
             f"[checkpointer] 已接入 MongoDB 检查点，TTL {CHECKPOINT_TTL_SECONDS // 86400} 天"
         )
     except Exception as e:
-        _unavailable_until = time.time() + CONNECT_FAILURE_COOLDOWN_SEC
+        _cooldown.trip()
         _saver_kind = KIND_MEMORY
         if _saver is None or not isinstance(_saver, InMemorySaver):
             _saver = InMemorySaver()

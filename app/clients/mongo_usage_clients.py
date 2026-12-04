@@ -32,6 +32,7 @@ from pymongo import DESCENDING, MongoClient
 from app.conf.pricing_config import estimate_cost
 from app.conf.storage_config import storage_config
 from app.core.logger import logger
+from app.core.unavailable_window import UnavailableWindow
 
 # 集合名
 COLLECTION_NAME = "llm_usage"
@@ -45,8 +46,8 @@ SERVER_SELECTION_TIMEOUT_MS = 2000
 CONNECT_FAILURE_COOLDOWN_SEC = 60.0
 
 _usage_tool = None
-# 熔断截止时间戳（单调递增的 time.time()）。0 表示没在熔断
-_unavailable_until = 0.0
+# 连接失败后的熔断窗口：期内不再尝试连接，记账迅速跳过
+_cooldown = UnavailableWindow(CONNECT_FAILURE_COOLDOWN_SEC)
 
 
 class UsageStoreUnavailable(Exception):
@@ -89,15 +90,15 @@ def get_usage_tool() -> UsageTool:
     库挂掉时每次模型调用都卡一轮。所以在失败后 60 秒内直接抛
     `UsageStoreUnavailable`，让记账迅速跳过，而不是反复撞墙。
     """
-    global _usage_tool, _unavailable_until
-    if time.time() < _unavailable_until:
+    global _usage_tool
+    if _cooldown.is_open():
         raise UsageStoreUnavailable("账本连接失败后的冷却期内，跳过落库")
 
     if _usage_tool is None:
         try:
             _usage_tool = UsageTool()
         except Exception:
-            _unavailable_until = time.time() + CONNECT_FAILURE_COOLDOWN_SEC
+            _cooldown.trip()
             raise
     return _usage_tool
 

@@ -30,6 +30,7 @@ from pymongo import DESCENDING, MongoClient
 from app.core.input_guard import check_user_input
 from app.conf.storage_config import storage_config
 from app.core.logger import logger
+from app.core.unavailable_window import UnavailableWindow
 
 # 集合名
 COLLECTION_NAME = "query_runs"
@@ -43,8 +44,8 @@ SERVER_SELECTION_TIMEOUT_MS = 2000
 CONNECT_FAILURE_COOLDOWN_SEC = 60.0
 
 _run_tool = None
-# 熔断截止时间戳（单调递增的 time.time()）。0 表示没在熔断
-_unavailable_until = 0.0
+# 连接失败后的熔断窗口：期内不再尝试连接，写入迅速跳过
+_cooldown = UnavailableWindow(CONNECT_FAILURE_COOLDOWN_SEC)
 
 # 结局的中文名，只用于报表显示。**判定与取值以 product_kb/domain/outcome.py 的
 # OUTCOME_* 为准**（M4-T3 无状态化时从 query_service 搬去）
@@ -99,15 +100,15 @@ def get_query_run_tool() -> QueryRunTool:
     与账本同款处理：失败后 60 秒内直接抛 `QueryRunStoreUnavailable`，
     让写入迅速跳过而不是反复撞墙。
     """
-    global _run_tool, _unavailable_until
-    if time.time() < _unavailable_until:
+    global _run_tool
+    if _cooldown.is_open():
         raise QueryRunStoreUnavailable("运行记录连接失败后的冷却期内，跳过落库")
 
     if _run_tool is None:
         try:
             _run_tool = QueryRunTool()
         except Exception:
-            _unavailable_until = time.time() + CONNECT_FAILURE_COOLDOWN_SEC
+            _cooldown.trip()
             raise
     return _run_tool
 

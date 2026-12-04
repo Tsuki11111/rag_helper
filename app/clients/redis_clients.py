@@ -20,13 +20,13 @@ Redis 连接（任务状态的共享存储）
     .venv/Scripts/python.exe -m app.clients.redis_clients     # 自测连接与熔断
 """
 import os
-import time
 from typing import Any, Optional
 
 import redis
 
 from app.conf.storage_config import storage_config
 from app.core.logger import logger
+from app.core.unavailable_window import UnavailableWindow
 
 # 连接与读写的超时（秒）。**必须显式给**：redis-py 默认不限，
 # 而所有调用都在业务关键路径上（每个节点至少两次），Redis 挂掉时不能把请求拖住 ——
@@ -38,8 +38,8 @@ CONNECT_FAILURE_COOLDOWN_SEC = 60.0
 
 
 _client: Optional["redis.Redis"] = None
-# 熔断截止时间戳（time.time()）。0 表示没在熔断
-_unavailable_until = 0.0
+# 连接失败后的熔断窗口：期内不再尝试连接，让调用方迅速走内存降级
+_cooldown = UnavailableWindow(CONNECT_FAILURE_COOLDOWN_SEC)
 
 # Lua：仅当 active 仍是**自己那一轮**时才清掉登记。
 #
@@ -105,14 +105,14 @@ def get_redis() -> "redis.Redis":
     这里不做 `ping()` 预检：多一次往返，而真正连不上时第一条命令就会失败、
     同样会触发熔断。**首次失败要多付一次 SOCKET_TIMEOUT_SEC**，这是刻意的取舍。
     """
-    global _client, _unavailable_until
-    if time.time() < _unavailable_until:
+    global _client
+    if _cooldown.is_open():
         raise TaskStoreUnavailable("Redis 连接失败后的冷却期内，改用内存存储")
     if _client is None:
         try:
             _client = _build_client()
         except Exception:
-            _unavailable_until = time.time() + CONNECT_FAILURE_COOLDOWN_SEC
+            _cooldown.trip()
             raise
     return _client
 
@@ -128,9 +128,8 @@ def note_store_failure(exc: Any) -> None:
 
     :param exc: 捕获到的异常
     """
-    global _unavailable_until
     if isinstance(exc, REDIS_DOWN_ERRORS):
-        _unavailable_until = time.time() + CONNECT_FAILURE_COOLDOWN_SEC
+        _cooldown.trip()
 
 
 def is_available() -> bool:
@@ -140,7 +139,7 @@ def is_available() -> bool:
     带超时的 `ping()`，连不上返回 False 而不抛 —— 调用方（回归套件的探活）需要的是
     一个布尔值，不是异常。
     """
-    if time.time() < _unavailable_until:
+    if _cooldown.is_open():
         return False
     try:
         return bool(_build_client().ping())
@@ -155,8 +154,7 @@ def clear_active_lua() -> str:
 
 def _reset_cooldown() -> None:
     """测试用：清掉熔断状态，让下一次调用重新尝试连接"""
-    global _unavailable_until
-    _unavailable_until = 0.0
+    _cooldown.reset()
 
 
 # ---------------------------
@@ -174,7 +172,7 @@ def _check_connection() -> list:
             client.delete("selftest:redis_clients")
         else:
             # 可用性探测本身不该抛 —— 这是它存在的意义
-            if time.time() < _unavailable_until:
+            if _cooldown.is_open():
                 pass        # 处于熔断期也算正常，不判问题
     except Exception as e:
         problems.append(f"连接自测失败：{type(e).__name__}: {e}")
