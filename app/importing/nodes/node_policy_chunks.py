@@ -4,18 +4,19 @@
 导入图统一使用的 chunks 结构，后面的向量化 / Milvus 写入节点可以复用。
 """
 import sys
+from typing import List
 
 import httpx
 
 from app.conf.its_mygo_config import its_mygo_config
 from app.core.logger import logger
-from app.importing.state import ImportGraphState
+from app.importing.state import Chunk, ImportGraphState
 from app.utils.task_utils import add_done_task, add_running_task
 
 NODE_NAME = "node_policy_chunks"
 
 
-def build_policy_chunks(detail: dict, policy_key: str) -> list:
+def build_policy_chunks(detail: dict, policy_key: str) -> List[Chunk]:
     """把 Java 政策详情转成 chunks；纯函数便于回归测试。"""
     title = (detail.get("title") or policy_key).strip()
     version = (detail.get("version") or "").strip()

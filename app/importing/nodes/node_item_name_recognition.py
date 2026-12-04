@@ -1,5 +1,5 @@
 import sys
-from typing import Dict, List, Tuple
+from typing import List, Tuple
 
 from langchain.messages import SystemMessage, HumanMessage
 from pymilvus import MilvusClient
@@ -11,7 +11,7 @@ from app.core.error_policy import degrade
 from app.core.retry import invoke_with_retry
 from app.core.logger import logger
 from app.conf.pipeline_config import pipeline_config
-from app.importing.state import ImportGraphState
+from app.importing.state import Chunk, ImportGraphState
 from app.lm.embedding_utils import generate_embeddings
 from app.lm.lm_utils import get_llm_client
 from app.utils.escape_milvus_string_utils import escape_milvus_string
@@ -52,7 +52,7 @@ def decide_item_name_write(existing_file_title: str, current_file_title: str,
 
 
 
-def step_1_get_inputs(state: ImportGraphState) -> Tuple[str, List[Dict]]:
+def step_1_get_inputs(state: ImportGraphState) -> Tuple[str, List[Chunk]]:
     """
     步骤 1: 接收并校验流程输入
     从状态中提取文件标题与切片列表，做多层空值兜底，避免后续流程因空值报错
@@ -84,7 +84,7 @@ def step_1_get_inputs(state: ImportGraphState) -> Tuple[str, List[Dict]]:
 
 
 def step_2_build_context(
-    chunks: List[Dict],
+    chunks: List[Chunk],
     k: int = pipeline_config.item_name_chunk_k,
     max_chars: int = pipeline_config.item_name_context_max_chars,
 ) -> str:
@@ -188,7 +188,7 @@ def step_3_call_llm(file_title: str, context: str) -> str:
         return degrade(NODE_NAME, "识别产品名", file_title, e)
 
 
-def step_4_update_chunks(state: ImportGraphState, chunks: List[Dict], item_name: str) -> None:
+def step_4_update_chunks(state: ImportGraphState, chunks: List[Chunk], item_name: str) -> None:
     """
     步骤 4: 回填产品名称到流程状态和所有文本切片
     所有切片关联同一产品名称，保证后续向量入库、检索时的维度一致性

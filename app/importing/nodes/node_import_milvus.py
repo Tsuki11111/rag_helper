@@ -16,7 +16,7 @@ from app.conf.embedding_config import embedding_config
 from app.conf.milvus_config import milvus_config
 from app.core.logger import logger
 from app.conf.pipeline_config import pipeline_config
-from app.importing.state import ImportGraphState
+from app.importing.state import Chunk, ImportGraphState
 from app.utils.chunk_identity import build_chunk_fields
 from app.utils.escape_milvus_string_utils import escape_milvus_string
 from app.utils.file_hash_utils import calc_file_hash
@@ -31,7 +31,7 @@ REQUIRED_FIELDS = ["content", "title", "parent_title", "part", "file_title", "it
 # 入库批次大小见 pipeline_config.milvus_insert_batch_size（默认 200，避免单次请求体过大）
 
 
-def step_1_check_input(state: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], int]:
+def step_1_check_input(state: Dict[str, Any]) -> Tuple[List[Chunk], int]:
     """
     步骤 1: 输入数据有效性校验
     校验切片非空、必需字段齐全、向量维度与配置一致
@@ -127,7 +127,7 @@ def step_2_prepare_collection(vector_dimension: int) -> MilvusClient:
 
 def step_3_collect_old_keys(
     client: MilvusClient,
-    chunks_json_data: List[Dict[str, Any]],
+    chunks_json_data: List[Chunk],
 ) -> Dict[str, set]:
     """
     步骤 3: 记录同一文档的旧切片主键（只查询，不删除）
@@ -187,8 +187,8 @@ def step_3_collect_old_keys(
 
 def step_4_upsert_data(
     client: MilvusClient,
-    chunks_json_data: List[Dict[str, Any]],
-) -> List[Dict[str, Any]]:
+    chunks_json_data: List[Chunk],
+) -> List[Chunk]:
     """
     步骤 4: 批量 upsert 切片并回填稳定字段
 
@@ -239,7 +239,7 @@ def step_4_upsert_data(
 
 def step_5_delete_stale_chunks(
     client: MilvusClient,
-    chunks_json_data: List[Dict[str, Any]],
+    chunks_json_data: List[Chunk],
     old_keys: Dict[str, set],
 ) -> int:
     """

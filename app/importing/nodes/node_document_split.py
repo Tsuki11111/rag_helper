@@ -16,7 +16,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 # 项目内部工具/状态/日志导入（保持原有路径）
 from app.utils.task_utils import add_running_task, add_done_task
-from app.importing.state import ImportGraphState
+from app.importing.state import Chunk, ImportGraphState
 from app.core.logger import logger  # 项目统一日志工具，核心替换print
 from app.conf.pipeline_config import pipeline_config
 
@@ -48,7 +48,7 @@ def step1_get_content(state):
     return md_content,file_title
 
 
-def step2_split_by_title(md_content, file_title):
+def step2_split_by_title(md_content, file_title) -> Tuple[List[Chunk], int]:
     title_pattern = re.compile(r'^(#{1,6})\s+(.+?)\s*#*\s*$')
     lines = md_content.split('\n')
     current_title = ""
@@ -135,7 +135,7 @@ def step2_split_by_title(md_content, file_title):
     return sections, section_count
 
 
-def split_long_section(section, max_length):
+def split_long_section(section: Chunk, max_length) -> List[Chunk]:
     """
     将当前内容切割(如果内容长度超过了max_length)
     :param section:
@@ -174,7 +174,7 @@ def split_long_section(section, max_length):
     return sub_sections
 
 
-def merge_short_sections(final_sections, min_length, max_length):
+def merge_short_sections(final_sections: List[Chunk], min_length, max_length) -> List[Chunk]:
     """
     双指针算法合并短段落
     :param final_sections:
@@ -207,7 +207,7 @@ def merge_short_sections(final_sections, min_length, max_length):
     return merge_sections
 
 
-def step3_refine_split(sections, max_length,min_length):
+def step3_refine_split(sections: List[Chunk], max_length,min_length) -> List[Chunk]:
     """
     超过MIN_CONTENT_LENGTH 的 chunk要切割
     小于MIN_CONTENT_LENGTH 的 chunk则合并(同一个parent title)
@@ -231,7 +231,7 @@ def step3_refine_split(sections, max_length,min_length):
     return final_sections
 
 
-def step_4_backup_chunks(state, sections):
+def step_4_backup_chunks(state, sections: List[Chunk]) -> None:
     """将切割完的chunk进行存储"""
     function_name = sys._getframe().f_code.co_name
     # 备份目录按文档隔离：原实现写死 {local_dir}/chunks.json，

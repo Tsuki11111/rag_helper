@@ -4,6 +4,7 @@
 但复用同一个向量化节点产出的 dense_vector。
 """
 import sys
+from typing import List
 
 from app.clients.policy_repository import (
     COLLECTION_NAME,
@@ -11,7 +12,7 @@ from app.clients.policy_repository import (
 )
 from app.clients.milvus_clients import get_milvus_client
 from app.core.logger import logger
-from app.importing.state import ImportGraphState
+from app.importing.state import Chunk, ImportGraphState
 from app.utils.escape_milvus_string_utils import escape_milvus_string
 from app.utils.task_utils import add_done_task, add_running_task
 
@@ -19,7 +20,7 @@ NODE_NAME = "node_import_policy_milvus"
 REQUIRED_FIELDS = ["policy_key", "policy_title", "section_no", "content", "dense_vector"]
 
 
-def build_policy_rows(chunks: list) -> list:
+def build_policy_rows(chunks: List[Chunk]) -> list:
     """把导入图 chunks 转成政策集合行；纯函数便于回归。"""
     rows = []
     for chunk in chunks:

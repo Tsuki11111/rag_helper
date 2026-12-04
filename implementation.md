@@ -232,8 +232,9 @@ node_entry
 | 内容 | `md_content` / `chunks` / `item_name` / `item_name_embedding` | 解析与识别产物 |
 | 续跑 | `file_hash` / `tenant_id` | 服务重启续跑时收尾用；**必须在 TypedDict 声明**，否则 LangGraph 静默丢弃（HANDOFF §4.4） |
 
-`chunks` 是 `[{content, title, parent_title, file_title, item_name, part}]` 形状；
-后续向量化与图谱导入都消费它。
+`chunks` 的形状见 `app/importing/state.py` 的 `Chunk`（`total=False`，键与 Milvus
+payload 一致，按切分 / 产品名 / 向量 / 稳定键 / 政策五组声明）；后续向量化与图谱
+导入都消费它。
 
 ### 3.3 PDF 解析（MinerU）
 

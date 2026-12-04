@@ -11,6 +11,7 @@
 """
 import json
 import sys
+from typing import List, Tuple
 
 from langchain.messages import HumanMessage, SystemMessage
 
@@ -27,7 +28,7 @@ from app.core.error_policy import degrade, degrade_dependency
 from app.core.retry import invoke_with_retry
 from app.core.logger import logger
 from app.conf.pipeline_config import pipeline_config
-from app.importing.state import ImportGraphState
+from app.importing.state import Chunk, ImportGraphState
 from app.lm.lm_utils import get_llm_client
 from app.utils.task_utils import add_running_task, add_done_task
 
@@ -38,7 +39,7 @@ NODE_NAME = "node_import_kg"
 # 单个切片正文的截断长度（pipeline_config.kg_max_chunk_chars：避免个别超长切片把整批撑爆）
 
 
-def step_1_get_inputs(state: ImportGraphState):
+def step_1_get_inputs(state: ImportGraphState) -> Tuple[str, str, List[Chunk]]:
     """
     步骤 1: 取输入
 
@@ -66,12 +67,12 @@ def step_1_get_inputs(state: ImportGraphState):
     return file_title, item_name, usable
 
 
-def step_2_build_batches(chunks: list) -> list:
+def step_2_build_batches(chunks: List[Chunk]) -> List[List[Chunk]]:
     """步骤 2: 按 pipeline_config.kg_batch_size 切片分批"""
     return [chunks[i:i + pipeline_config.kg_batch_size] for i in range(0, len(chunks), pipeline_config.kg_batch_size)]
 
 
-def step_3_extract_batch(batch: list, item_name: str) -> list:
+def step_3_extract_batch(batch: List[Chunk], item_name: str) -> list:
     """
     步骤 3: 抽取单批切片
 
@@ -97,7 +98,7 @@ def step_3_extract_batch(batch: list, item_name: str) -> list:
     return data.get("chunks") or []
 
 
-def step_4_extract_all(batches: list, item_name: str) -> list:
+def step_4_extract_all(batches: List[List[Chunk]], item_name: str) -> list:
     """
     步骤 4: 逐批抽取，返回与 chunks 一一对应的结果列表
 
@@ -129,7 +130,7 @@ def step_4_extract_all(batches: list, item_name: str) -> list:
     return results
 
 
-def step_5_collect(extractions: list, chunks: list):
+def step_5_collect(extractions: list, chunks: List[Chunk]):
     """
     步骤 5: 汇总为实体 / 挂载 / 关系三张表，并修复悬空关系
 
@@ -189,7 +190,7 @@ def step_5_collect(extractions: list, chunks: list):
     return entities, links, rels
 
 
-def step_6_persist(file_title, item_name, chunks, entities, links, rels) -> dict:
+def step_6_persist(file_title, item_name, chunks: List[Chunk], entities, links, rels) -> dict:
     """步骤 6: 写入 Neo4j 并对账"""
     function_name = sys._getframe().f_code.co_name
     result = write_doc_graph(

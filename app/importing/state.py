@@ -1,6 +1,45 @@
-from typing import TypedDict
+from typing import Dict, List, TypedDict, Union
 import copy
 from app.core.logger import logger
+
+class Chunk(TypedDict, total=False):
+    """节点间流转的切片形状（键名与 Milvus payload 一致，不要改名）。
+
+    total=False：不同阶段只填自己负责的字段——切分节点产出切分字段，
+    产品名节点补 item_name，向量节点补向量，Milvus 节点补稳定键，
+    政策链路另带政策字段。
+    """
+
+    # --- 切分（node_document_split 产出）---
+    title: str              # 切片标题；长段落二次切分后为「原标题_序号」
+    content: str            # 切片正文
+    file_title: str         # 所属文档标题（文件名去后缀）
+    parent_title: str       # 父章节标题；短切片合并与 chunk_key 分组都用它
+    part: int               # 章节内序号，从 1 开始；合并后沿用前一段的序号
+    heading_path: str       # 真实 Markdown 标题层级路径，如「# 手册 > ## 3 安装」；可为空
+
+    # --- 产品名（node_item_name_recognition 回填）---
+    item_name: str          # 大模型识别出的产品主体名称，向量化时会前置进嵌入文本
+
+    # --- 向量（node_dashscope_embedding 回填）---
+    embedding_text: str               # 上游给定的完整嵌入文本（政策链路），有值时不再拼接
+    dense_vector: List[float]         # 稠密向量
+    sparse_vector: Dict[int, float]   # 稀疏向量 {token_id: weight}
+
+    # --- 稳定键（node_import_milvus 经 build_chunk_fields 回填）---
+    chunk_key: str            # 稳定主键：文档 + 章节 + 章节内序号
+    chunk_id: Union[int, str] # Milvus upsert 时是 int，之后回填为字符串便于 JSON 序列化
+    section_path: str         # 章节路径，优先 heading_path，否则「parent_title > title」
+    section_index: int        # 章节序号，即 part
+    chunk_index: int          # 同一章节内的切片序号，从 0 开始
+
+    # --- 政策（node_policy_chunks 产出，仅 policy 链路）---
+    policy_key: str         # 政策短标识，如 refund
+    policy_title: str       # 政策标题
+    section_no: int         # Java 侧章节序号
+    heading: str            # 章节标题
+    version: str            # 政策版本
+
 
 class ImportGraphState(TypedDict):
     """
@@ -37,7 +76,7 @@ class ImportGraphState(TypedDict):
 
     # --- 内容数据 ---
     md_content: str       # Markdown 的全文内容
-    chunks: list          # 切片后的文本列表，包含 metadata
+    chunks: List[Chunk]   # 切片列表；各阶段只填自己那部分字段，形状见 Chunk
     item_name: str        # 识别出的主体名称 (如: "万用表")，用于增强检索
 
     # --- 数据库相关 ---

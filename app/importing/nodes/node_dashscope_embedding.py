@@ -2,7 +2,7 @@ import sys
 from typing import Dict, List
 
 from app.core.logger import logger
-from app.importing.state import ImportGraphState
+from app.importing.state import Chunk, ImportGraphState
 from app.lm.embedding_utils import generate_embeddings
 from app.utils.task_utils import add_running_task, add_done_task
 
@@ -10,7 +10,7 @@ from app.utils.task_utils import add_running_task, add_done_task
 NODE_NAME = "node_dashscope_embedding"
 
 
-def step_1_validate_input(state: ImportGraphState) -> List[Dict]:
+def step_1_validate_input(state: ImportGraphState) -> List[Chunk]:
     """
     步骤 1: 校验输入数据
     从状态中提取待向量化的chunks，校验类型与非空性
@@ -27,7 +27,7 @@ def step_1_validate_input(state: ImportGraphState) -> List[Dict]:
     return texts_to_embed
 
 
-def step_2_build_embed_texts(texts_to_embed: List[Dict]) -> List[str]:
+def step_2_build_embed_texts(texts_to_embed: List[Chunk]) -> List[str]:
     """
     步骤 2: 为每个切片构建送入嵌入模型的文本
     把产品名前置拼接：基于BERT架构的嵌入模型对前128个token注意力最集中，核心词前置可强化特征
@@ -96,10 +96,10 @@ def step_3_generate_embeddings(input_texts: List[str]):
 
 
 def step_4_attach_vectors(
-        texts_to_embed: List[Dict],
+        texts_to_embed: List[Chunk],
         dense_list: List[List[float]],
         sparse_list: List[Dict[int, float]],
-) -> List[Dict]:
+) -> List[Chunk]:
     """
     步骤 4: 将稠密/稀疏向量回写到切片
     复制原切片后新增 dense_vector / sparse_vector 字段，不修改上游源数据；
