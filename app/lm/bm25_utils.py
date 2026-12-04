@@ -7,12 +7,14 @@
 中文没有空格：这里用「单字 + 相邻二字」切词，型号/数字/英文按原 token 保留，
 既不引入 jieba 依赖，也能让 `GS3104T-PRO`、`HAK 180` 这类精确词参与匹配。
 索引按 collection 缓存，导入新文档后最多 5 分钟自动刷新；测试可手动 invalidate。
+
+打分公式本身与产品目录的 BM25 共用 `app.core.bm25.BM25Scorer`，本模块只负责
+「切片切词 + 索引缓存 + 检索输出结构」。
 """
 from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
-import math
 import re
 import time
 from typing import Any, Iterable
@@ -20,6 +22,7 @@ from typing import Any, Iterable
 from app.clients.kb_cache import get_kb_cache_version
 from app.clients.milvus_clients import get_milvus_client
 from app.conf.milvus_config import milvus_config
+from app.core.bm25 import DEFAULT_B, DEFAULT_K1, BM25Scorer
 from app.core.logger import logger
 
 COLLECTION = milvus_config.chunks_collection
@@ -53,7 +56,6 @@ def tokenize(text: str) -> list[str]:
 @dataclass
 class _Doc:
     row: dict
-    tokens: list[str]
     term_freq: Counter
     length: int
 
@@ -61,11 +63,10 @@ class _Doc:
 class BM25Index:
     """纯内存 BM25；构造后只读，可安全跨请求复用"""
 
-    def __init__(self, rows: Iterable[dict], k1: float = 1.5, b: float = 0.75):
-        self.k1 = k1
-        self.b = b
-        self.docs: list[_Doc] = []
-        self.df: Counter = Counter()
+    def __init__(self, rows: Iterable[dict],
+                 k1: float = DEFAULT_K1, b: float = DEFAULT_B):
+        docs: list[_Doc] = []
+        tokenized: list[list[str]] = []
         for row in rows:
             content = (row.get("content") or "").strip()
             title = (row.get("title") or "").strip()
@@ -73,24 +74,11 @@ class BM25Index:
             tokens = tokenize(content) + tokenize(title) * 2
             if not tokens:
                 continue
-            self.docs.append(_Doc(row=row, tokens=tokens, term_freq=Counter(tokens), length=len(tokens)))
-            self.df.update(set(tokens))
-        self.n = len(self.docs)
-        self.avgdl = sum(d.length for d in self.docs) / self.n if self.n else 0.0
-
-    def _idf(self, term: str) -> float:
-        df = self.df.get(term, 0)
-        return math.log(1.0 + (self.n - df + 0.5) / (df + 0.5))
-
-    def _score(self, doc: _Doc, query_terms: list[str]) -> float:
-        score = 0.0
-        norm = self.k1 * (1.0 - self.b + self.b * doc.length / (self.avgdl or 1.0))
-        for term in query_terms:
-            tf = doc.term_freq.get(term, 0)
-            if not tf:
-                continue
-            score += self._idf(term) * tf * (self.k1 + 1.0) / (tf + norm)
-        return score
+            docs.append(_Doc(row=row, term_freq=Counter(tokens), length=len(tokens)))
+            tokenized.append(tokens)
+        self.docs = docs
+        self.scorer = BM25Scorer(tokenized, k1=k1, b=b)
+        self.n = self.scorer.n
 
     def search(self, query: str, limit: int = 5, item_names: list[str] | None = None) -> list[dict]:
         """返回与向量检索同构的命中列表（外层 chunk_id + distance + entity）"""
@@ -105,7 +93,7 @@ class BM25Index:
         for doc in self.docs:
             if wanted and str(doc.row.get("item_name") or "") not in wanted:
                 continue
-            score = self._score(doc, query_terms)
+            score = self.scorer.score(doc.term_freq, doc.length, query_terms)
             if score > 0:
                 scored.append((score, doc))
         scored.sort(key=lambda pair: pair[0], reverse=True)

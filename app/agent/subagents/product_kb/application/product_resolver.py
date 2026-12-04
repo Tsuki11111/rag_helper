@@ -14,12 +14,14 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Iterable, TypedDict
 
 from app.clients.kb_cache import get_kb_cache_version
 from app.clients.milvus_clients import get_milvus_client
 from app.conf.milvus_config import milvus_config
+from app.core.bm25 import DEFAULT_B, DEFAULT_K1, BM25Scorer
 from app.core.error_policy import degrade, degrade_dependency
 from app.core.logger import logger
 from app.lm.bm25_utils import tokenize
@@ -108,26 +110,16 @@ def _matched_model(query: str, entry: ProductEntry) -> str:
 
 
 class _BM25:
-    """产品目录的轻量 BM25；目录通常只有几十到几百行，纯内存即可"""
+    """产品目录的轻量 BM25；目录通常只有几十到几百行，纯内存即可。
 
-    def __init__(self, entries: Iterable[ProductEntry], k1: float = 1.5, b: float = 0.75):
-        self.k1 = k1
-        self.b = b
+    打分公式共用 `app.core.bm25.BM25Scorer`，这里只做「条目切词 + 取前 N」。
+    """
+
+    def __init__(self, entries: Iterable[ProductEntry],
+                 k1: float = DEFAULT_K1, b: float = DEFAULT_B):
         self.entries = list(entries)
-        self._tokens: list[list[str]] = []
-        self._df: dict[str, int] = {}
-        for entry in self.entries:
-            toks = tokenize(entry.search_text())
-            self._tokens.append(toks)
-            for term in set(toks):
-                self._df[term] = self._df.get(term, 0) + 1
-        self.n = len(self.entries)
-        self.avgdl = sum(len(t) for t in self._tokens) / self.n if self.n else 0.0
-
-    def _idf(self, term: str) -> float:
-        import math
-        df = self._df.get(term, 0)
-        return math.log(1.0 + (self.n - df + 0.5) / (df + 0.5))
+        self._tokens: list[list[str]] = [tokenize(e.search_text()) for e in self.entries]
+        self._scorer = BM25Scorer(self._tokens, k1=k1, b=b)
 
     def search(self, query: str, limit: int = 3) -> list[tuple[float, ProductEntry]]:
         terms = list(dict.fromkeys(tokenize(query)))
@@ -135,15 +127,7 @@ class _BM25:
             return []
         scored: list[tuple[float, ProductEntry]] = []
         for entry, toks in zip(self.entries, self._tokens):
-            tf: dict[str, int] = {}
-            for t in toks:
-                tf[t] = tf.get(t, 0) + 1
-            norm = self.k1 * (1.0 - self.b + self.b * len(toks) / (self.avgdl or 1.0))
-            score = 0.0
-            for term in terms:
-                freq = tf.get(term, 0)
-                if freq:
-                    score += self._idf(term) * freq * (self.k1 + 1.0) / (freq + norm)
+            score = self._scorer.score(Counter(toks), len(toks), terms)
             if score > 0:
                 scored.append((score, entry))
         scored.sort(key=lambda x: x[0], reverse=True)
