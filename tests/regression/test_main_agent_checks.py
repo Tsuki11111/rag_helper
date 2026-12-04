@@ -821,12 +821,13 @@ def _check_rag_task_outcome_shape() -> list:
     """
     离线自测：`_rag_task` 写进 `_SUB_OUTCOMES` 的结局字段（16 键口径）
 
-    打桩子图返回一份「富」final：两条本地 + 一条联网的 reranked_docs、带重复项的
-    evidence_docs、检索循环元数据。守三件事：
+    打桩子图返回一份「富」final：三条本地（含重复 chunk_id）+ 一条联网的
+    reranked_docs、带重复项的 evidence_docs、检索循环元数据。守四件事：
     1. 结局恰好 16 个键，且 topk 计数、chunk_id 字符串化去重、重试恢复口径、
        检索历史过滤（非 dict 与空 query 丢弃）都对；
     2. `capture=False` 时不采集证据正文，`capture=True` 时带正文并按来源去重；
-    3. 一次 `_rag_task` 只往收集器 append 一条。
+    3. 一次 `_rag_task` 只往收集器 append 一条；
+    4. 单轮直达（rounds=1 且判定 sufficient）不能标记「重试恢复」。
 
     :return: 问题描述列表，空表示通过
     """
@@ -838,6 +839,7 @@ def _check_rag_task_outcome_shape() -> list:
         "clarify": {},
         "reranked_docs": [
             {"source": "local", "chunk_id": 11, "text": "本地一"},
+            {"source": "local", "chunk_id": 11, "text": "本地一（重复）"},
             {"source": "local", "chunk_id": "12", "text": "本地二"},
             {"source": "web", "url": "http://x/1"},
         ],
@@ -854,9 +856,11 @@ def _check_rag_task_outcome_shape() -> list:
         "answer_mode": "direct",
     }
 
+    current = {"final": final}
+
     class _FakeSubApp:
         def invoke(self, state, *a, **k):
-            return dict(final)
+            return dict(current["final"])
 
     expect_keys = {
         "outcome", "web_only", "rag_query", "answer_mode", "rag_session_id",
@@ -869,8 +873,8 @@ def _check_rag_task_outcome_shape() -> list:
         "web_only": False,
         "rag_query": "烫金膜盒怎么装",
         "answer_mode": "direct",
-        "topk_total": 3,
-        "topk_local": 2,
+        "topk_total": 4,
+        "topk_local": 3,
         "topk_web": 1,
         "topk_chunk_ids": ["11", "12"],
         "retrieval_rounds": 2,
@@ -923,6 +927,33 @@ def _check_rag_task_outcome_shape() -> list:
                     problems.append(f"证据没带正文：{evidence[0]!r}")
             elif evidence:
                 problems.append(f"capture=False 时不该采集证据：{evidence!r}")
+
+        # 单轮直达：rounds=1、判定 sufficient。若把 retry_recovered 误写成
+        # 「verdict == sufficient」，这一例会把它抓出来（富用例 rounds=2 抓不到）。
+        current["final"] = {
+            **{k: v for k, v in final.items()
+               if k not in ("retrieval_round", "retrieval_history")},
+            "retrieval_round": 1,
+            "retrieval_history": [{"query": "第一轮"}],
+        }
+        bucket = []
+        tok_out = _SUB_OUTCOMES.set(bucket)
+        tok_cap = _CAPTURE_EVIDENCE.set(False)
+        try:
+            _rag_task({"messages": [HumanMessage(content="烫金膜盒怎么装")]})
+        finally:
+            _SUB_OUTCOMES.reset(tok_out)
+            _CAPTURE_EVIDENCE.reset(tok_cap)
+        if len(bucket) != 1:
+            problems.append(f"单轮用例收集器应恰好 1 条，实为 {len(bucket)} 条")
+        else:
+            got = bucket[0]
+            if got.get("retrieval_rounds") != 1:
+                problems.append(
+                    f"单轮用例 retrieval_rounds 应为 1：{got.get('retrieval_rounds')!r}")
+            if got.get("retry_recovered") is not False:
+                problems.append(
+                    f"单轮直达不该标记重试恢复：{got.get('retry_recovered')!r}")
     except Exception as e:
         problems.append(f"跑 _rag_task 结局采集时抛异常：{type(e).__name__}: {e}")
     finally:
@@ -936,8 +967,9 @@ def _check_invoke_rag_subgraph_accounting() -> list:
 
     守三件事：
     1. 没有父累加器（CLI/单测直调）：临时开独立账，子图里记的一笔体现在返回值里；
-    2. 有父累加器（正常问答轮）：走 mark/since，父账本累计、返回值只给本次差值；
-    3. 两种路径都把 node 归因成 `rag_subagent`，跑完还原。
+    2. 有父累加器（正常问答轮）：走 mark/since，父账本累计历史 + 本次，
+       返回值只给本次差值（tokens/成本/按节点归集都不能带出历史账）；
+    3. 两种路径都把 node 归因成 `rag_subagent`，跑完还原到进函数前的值。
 
     不碰 Mongo：fake 子图直接往累计器对象加一笔，不经过 record()（那会写账本）。
 
@@ -974,8 +1006,11 @@ def _check_invoke_rag_subgraph_accounting() -> list:
         if "node_fake" not in (stage_ms or {}):
             problems.append(f"阶段快照没有带回来：{stage_ms!r}")
 
-        # ② 有父累加器：差值记账，父账本要累计
+        # ② 有父累加器：先垫一笔历史账，返回值必须是差值而不是父账全量
+        before_node = current_context().get("node")
         parent = UsageAccumulator()
+        parent.add({"ok": True, "prompt_tokens": 100, "completion_tokens": 50,
+                    "cost": 0.01, "node": "historical", "kind": "chat"})
         token = bind_context(acc=parent)
         try:
             _, _, delta = _invoke_rag_subgraph({"original_query": "y"}, sid)
@@ -983,11 +1018,23 @@ def _check_invoke_rag_subgraph_accounting() -> list:
             reset_context(token)
         if seen_node.get("node") != "rag_subagent":
             problems.append(f"父账路径的节点归因不对：{seen_node.get('node')!r}")
-        if parent.calls != 1:
-            problems.append(f"父账本应累计 1 次调用，实为 {parent.calls}")
+        if parent.calls != 2:
+            problems.append(
+                f"父账本应累计 2 次调用（历史 1 + 本次 1），实为 {parent.calls}")
         if delta.get("calls") != 1:
-            problems.append(f"差值账应为 1 次调用，实为 {delta.get('calls')!r}")
-        if current_context().get("node"):
+            problems.append(
+                f"差值账应为 1 次调用（不是父账全量），实为 {delta.get('calls')!r}")
+        if delta.get("prompt_tokens") != 10 or delta.get("total_tokens") != 15:
+            problems.append(
+                f"差值账 tokens 不对：prompt={delta.get('prompt_tokens')!r}、"
+                f"total={delta.get('total_tokens')!r}（应 10/15，不含历史账）")
+        if abs(float(delta.get("cost") or 0.0) - 0.001) > 1e-9:
+            problems.append(f"差值账成本不对：{delta.get('cost')!r}（应 0.001）")
+        nodes = [row["node"] for row in delta.get("by_node") or []]
+        if nodes != ["rag_subagent"]:
+            problems.append(f"差值账按节点归集不对：{nodes!r}")
+        # 跑完必须还原到进函数前的归因，不能把 rag_subagent 泄漏到外层
+        if current_context().get("node") != before_node:
             problems.append(f"跑完后 node 归因没还原：{current_context().get('node')!r}")
     except Exception as e:
         problems.append(f"跑记账路径时抛异常：{type(e).__name__}: {e}")
@@ -999,22 +1046,36 @@ def _check_invoke_rag_subgraph_accounting() -> list:
 
 def _check_turn_result_branches() -> list:
     """
-    离线自测：护栏 / 敏感主题 / 内部事件分支的返回值走统一契约
+    离线自测：各分支返回值走统一契约，且口径与设计一致
 
-    这三条分支原先各拼一份 dict、键集合互不相同，且只有 Mongo 门控用例覆盖。
-    打桩落库与运行记录后直接调分支函数，断言键集等于 TURN_RESULT_FIELDS、
-    outcome 正确、固定拒答文案没丢。
+    原先各分支各拼一份 dict、键集合互不相同，且只有 Mongo 门控用例覆盖。
+    打桩落库、工具分发与运行记录后直接调分支函数：
+    - 护栏 / 敏感主题 / 内部事件 / 表单：返回值**恰好**等于 TURN_RESULT_FIELDS；
+    - 表单分支：返回值恒 answered（设计如此），运行记录按 ok 记 answered/error；
+    - 收尾：真实累加器 + 打桩落库，返回值与 query_runs 口径一致。
 
     :return: 问题描述列表，空表示通过
     """
     from app.agent.runtime.events import TURN_RESULT_FIELDS
+    from app.core.usage_tracker import UsageAccumulator
 
     problems = []
-    real_save, real_run = _ma._safe_save, _ma.save_query_run
+    saved_runs: list = []
+
+    real = {name: getattr(_ma, name) for name in (
+        "_safe_save", "_save_prior_answer", "save_query_run",
+        "get_recent_messages", "dispatch_form_result")}
     _ma._safe_save = lambda *a, **k: None
-    _ma.save_query_run = lambda *a, **k: None
+    _ma._save_prior_answer = lambda *a, **k: None
+    _ma.save_query_run = saved_runs.append
+    _ma.get_recent_messages = lambda *a, **k: []
+    _ma.dispatch_form_result = lambda fid, values, history: {
+        "ok": True, "kind": "dispatched", "answer": "退款已提交"}
+    events: list = []
     ctx = _TurnContext(session_id="selftest_turn_result", message="自测问题",
-                       run_id="rt_guard", emit=lambda ev: None)
+                       run_id="rt_guard", emit=events.append)
+    promo = json.dumps({"text": "推广文案",
+                        "products": [{"productId": "p1", "name": "商品"}]})
     try:
         cases = {
             "guard": _run_guard_branch(ctx, "伪造 role"),
@@ -1022,22 +1083,45 @@ def _check_turn_result_branches() -> list:
             "promotion_error": _run_internal_event(
                 ctx.session_id, "promotion-push", "not-json",
                 None, None, "rt_promo", ctx.emit),
+            "promotion_ok": _run_internal_event(
+                ctx.session_id, "promotion-push", promo,
+                None, None, "rt_promo_ok", ctx.emit),
             "unknown_event": _run_internal_event(
                 ctx.session_id, "no-such-event", "{}",
                 None, None, "rt_unknown", ctx.emit),
+            "form": _run_form_branch(ctx, {"form_id": "f1", "values": {}}),
         }
+        acc = UsageAccumulator()
+        acc.add({"ok": True, "prompt_tokens": 10, "completion_tokens": 5,
+                 "cost": 0.001, "node": "node_answer_output", "kind": "llm"})
+        finalize = _finalize_turn(ctx, {
+            "reply": "最终答案", "outcome": "answered", "error_msg": "",
+            "forms": [], "sub_outcomes": [], "sub_images": [], "sub_products": [],
+            "acc": acc, "grounding": {},
+        })
+        run_finalize = saved_runs[-1]
+
+        # 表单失败口径：返回值仍是 answered（调用方按它决定事件），
+        # 运行记录记 error 并标降级 —— 两者分裂是现状，钉住防止无声改变。
+        _ma.dispatch_form_result = lambda fid, values, history: {
+            "ok": False, "kind": "invalid", "answer": "表单处理失败，请重新发起一次。"}
+        form_failed = _run_form_branch(ctx, {"form_id": "f2", "values": {}})
+        run_form_failed = saved_runs[-1]
     except Exception as e:
         problems.append(f"跑分支时抛异常：{type(e).__name__}: {e}")
         return problems
     finally:
-        _ma._safe_save, _ma.save_query_run = real_save, real_run
+        for name, fn in real.items():
+            setattr(_ma, name, fn)
 
     expect_outcome = {"guard": "blocked", "safety": "rejected",
-                      "promotion_error": "error", "unknown_event": "error"}
+                      "promotion_error": "error", "promotion_ok": "internal_event",
+                      "unknown_event": "error", "form": "answered"}
     for name, got in cases.items():
-        missing = set(TURN_RESULT_FIELDS) - set(got)
-        if missing:
-            problems.append(f"{name} 分支键集不完整，缺 {sorted(missing)}")
+        if set(got) != set(TURN_RESULT_FIELDS):
+            problems.append(
+                f"{name} 分支键集与契约不等：多 {sorted(set(got) - set(TURN_RESULT_FIELDS))}，"
+                f"少 {sorted(set(TURN_RESULT_FIELDS) - set(got))}")
         if got.get("outcome") != expect_outcome[name]:
             problems.append(f"{name} 分支 outcome 不对：{got.get('outcome')!r}")
         if not got.get("run_id"):
@@ -1048,8 +1132,33 @@ def _check_turn_result_branches() -> list:
         problems.append("敏感主题分支的回复不是固定拒答")
     if not cases["promotion_error"].get("error"):
         problems.append("推广 payload 非法时没带错误说明")
+    if cases["promotion_ok"].get("reply") != "推广文案":
+        problems.append("推广成功时没把文案带进返回值")
     if not cases["unknown_event"].get("error"):
         problems.append("未知内部事件没带错误说明")
+    if set(finalize) != set(TURN_RESULT_FIELDS):
+        problems.append(
+            f"收尾返回值键集与契约不等：多 {sorted(set(finalize) - set(TURN_RESULT_FIELDS))}，"
+            f"少 {sorted(set(TURN_RESULT_FIELDS) - set(finalize))}")
+    if finalize.get("outcome") != "answered" or finalize.get("reply") != "最终答案":
+        problems.append(f"收尾返回值不对：{finalize.get('outcome')!r}/{finalize.get('reply')!r}")
+    if (finalize.get("usage") or {}).get("calls") != 1:
+        problems.append(f"收尾返回的 usage 不是真实累加器：{finalize.get('usage')!r}")
+    if "调用 1 次" not in (finalize.get("usage_text") or ""):
+        problems.append(f"usage_text 不是累加器文本：{finalize.get('usage_text')!r}")
+    if run_finalize.get("outcome") != "answered" \
+            or (run_finalize.get("usage") or {}).get("calls") != 1:
+        problems.append(f"收尾的运行记录不对：{run_finalize!r}")
+    if form_failed.get("outcome") != "answered":
+        problems.append(
+            f"表单分支返回值设计上恒 answered，实为 {form_failed.get('outcome')!r}")
+    if run_form_failed.get("outcome") != "error":
+        problems.append(
+            f"表单失败时运行记录应记 error：{run_form_failed.get('outcome')!r}")
+    if "form:invalid" not in (run_form_failed.get("degraded_list") or []):
+        problems.append(f"表单失败没标降级：{run_form_failed.get('degraded_list')!r}")
+    if not any(ev.get("type") == "final" for ev in events):
+        problems.append("分支没有推送 final 事件")
     return problems
 
 

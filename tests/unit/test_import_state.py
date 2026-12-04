@@ -23,8 +23,16 @@ EXPECTED_FIELDS = {
 
 NODES_DIR = Path(__file__).resolve().parents[2] / "app" / "importing" / "nodes"
 
-# 只有切分节点用 section / sections 指代切片；政策节点里的 section 是 Java 详情，不算
-_SECTION_FILES = {"node_document_split.py": {"section", "sections"}}
+# 各节点里指向切片 dict 的局部名字（函数参数 / 循环变量 / 首个元素）。
+# 只扫固定的 chunk/usable 会漏掉这些别名里的键——拼错就静默通过。
+# 政策节点里的 section 是 Java 详情（sectionNo 不是切片键），不在此列。
+_CHUNK_ALIASES = {
+    "node_document_split.py": {"section", "sections", "pre_section", "s"},
+    "node_dashscope_embedding.py": {"doc", "c", "first", "item"},
+    "node_import_milvus.py": {"c", "x"},
+    "node_policy_chunks.py": {"first"},
+    "node_import_kg.py": {"c"},
+}
 
 
 def test_chunk_covers_all_pipeline_fields():
@@ -66,10 +74,23 @@ def test_nodes_only_read_declared_chunk_keys():
     declared = set(Chunk.__annotations__)
     for path in sorted(NODES_DIR.glob("*.py")):
         names = {"chunk", "usable", "texts_to_embed", "chunks_json_data"}
-        names |= _SECTION_FILES.get(path.name, set())
+        names |= _CHUNK_ALIASES.get(path.name, set())
         keys = _read_chunk_keys(path, names)
         assert keys <= declared, (
             f"{path.name} 读了未声明的切片字段：{sorted(keys - declared)}")
+
+
+@pytest.mark.parametrize("filename,expected", [
+    ("node_dashscope_embedding.py", {"embedding_text", "dense_vector", "sparse_vector"}),
+    ("node_import_kg.py", {"chunk_id", "parent_title"}),
+    ("node_import_milvus.py", {"dense_vector", "file_title"}),
+])
+def test_alias_scan_reaches_chunk_reads(filename, expected):
+    """别名必须真的被扫到：否则这些文件里的拼错键会绕过上面的断言。"""
+    names = {"chunk", "usable", "texts_to_embed", "chunks_json_data"}
+    names |= _CHUNK_ALIASES.get(filename, set())
+    keys = _read_chunk_keys(NODES_DIR / filename, names)
+    assert expected <= keys, f"{filename} 别名扫描漏了：{sorted(expected - keys)}"
 
 
 NODE_MODULES = [
