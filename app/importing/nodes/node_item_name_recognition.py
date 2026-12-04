@@ -242,7 +242,6 @@ def step_5_generate_vectors(item_name: str):
 
 
 def step_6_save_to_milvus(
-    state: ImportGraphState,
     file_title: str,
     item_name: str,
     dense_vector,
@@ -250,16 +249,18 @@ def step_6_save_to_milvus(
 ) -> bool:
     """
     步骤 6: 将产品名称、文件标题、向量持久化到Milvus向量数据库
-    幂等策略（两层）：
+    幂等策略（三层）：
         1. item_name 是主键，同一产品名重复导入由 upsert 自动覆盖；
         2. 写入前按 file_title 清理同文档的旧记录——大模型每次输出的产品名可能抖动
-           （实测仅差一个空格就会变成不同主键），不清理会让同一文档在库里分裂成多条。
-    :param state: 流程状态对象，用于状态同步
+           （实测仅差一个空格就会变成不同主键），不清理会让同一文档在库里分裂成多条；
+        3. 同名产品已被其它仍存在的文档占用时「先来先占」，不覆盖它的 file_title 映射
+           （HANDOFF §4.26），否则那份文档的产品名索引会消失。
     :param file_title: 处理后的文件标题
     :param item_name: 识别后的产品名称（主键去重依据）
     :param dense_vector: 步骤5生成的稠密向量
     :param client: 可复用的MilvusClient，不传则自行创建
-    :return: True表示已写入，False表示跳过
+    :return: True = kb_item_names 里已有该产品名的可用映射（本次写入成功，或先来文档仍持有）；
+             False = 配置缺失/客户端不可用/回查为空等，本次没有可用映射
     """
     function_name = sys._getframe().f_code.co_name
     collection_name = milvus_config.item_name_collection
@@ -308,11 +309,9 @@ def step_6_save_to_milvus(
                 logger.info(f"[{NODE_NAME}] [{function_name}] 已清理文档[{clean_file_title}]的{len(stale_names)}条旧记录：{stale_names}")
 
         # 幂等性处理2：upsert：主键相同则覆盖，天然幂等
-        """
-        为什么用 upsert 而不是 insert
-        item_name 是主键。upsert 的语义是「主键存在就覆盖，不存在就插入」，所以重复导入同一产品时不会产生重复行 —— 这是幂等的第一层。
-        用 insert 反而会插入失败或产生重复（取决于主键冲突策略），所以文档里那种「自增 pk + 先 delete 再 insert」的写法我没沿用 —— 主键直接用 item_name 更简单，少一次往返。
-        """
+        # 为什么用 upsert 而不是 insert：item_name 是主键，upsert 是「存在就覆盖、不存在就插入」，
+        # 重复导入同一产品不会产生重复行；insert 则可能主键冲突或产生重复。
+        # 文档里那种「自增 pk + 先 delete 再 insert」的写法没有沿用 —— 主键直接用 item_name 更简单。
         # 幂等性处理3（HANDOFF §4.26）：**先来先占** —— 同名产品已被其它仍存在的文档占用时，
         # 不覆盖它的 file_title 映射。否则那份文档的产品名索引会消失，
         # 撤回本次文档时还会把该行一起删掉（撤回按 file_title 删）。
@@ -339,7 +338,6 @@ def step_6_save_to_milvus(
                         f"[{old_file_title}]，保留先来映射、不覆盖（HANDOFF §4.26）；"
                         f"本次文档[{clean_file_title}]的切片仍按 item_name 可检索"
                     )
-                    state["item_name"] = item_name
                     return True
                 logger.warning(
                     f"[{NODE_NAME}] [{function_name}] 产品名[{item_name}]的原文档"
@@ -357,7 +355,6 @@ def step_6_save_to_milvus(
         )
         if saved:
             logger.success(f"[{NODE_NAME}] [{function_name}] 写入Milvus成功，已确认记录: {saved[0]}")
-            state["item_name"] = item_name
             return True
         logger.warning(f"[{NODE_NAME}] [{function_name}] 写入后回查为空，item_name={item_name}")
         return False
@@ -401,7 +398,7 @@ def node_item_name_recognition(state: ImportGraphState) -> ImportGraphState:
 
         # 步骤6：存入Milvus向量数据库
         state["item_name_saved"] = step_6_save_to_milvus(
-            state, file_title, item_name, dense_vector
+            file_title, item_name, dense_vector
         )
 
         logger.info(
