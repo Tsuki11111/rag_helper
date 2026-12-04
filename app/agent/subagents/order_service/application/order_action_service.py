@@ -2,7 +2,9 @@
 
 只生成 PENDING_CONFIRM 草稿，不执行；执行由 Java 在用户确认后完成。
 """
-from app.agent.runtime.tool_errors import is_failure_text
+from collections.abc import Callable
+
+from app.agent.runtime.tool_errors import ToolError, is_failure_text
 from app.agent.subagents.order_service.domain.ports import OrderGateway
 from app.agent.subagents.order_service.domain.rules import (
     BATCH_LIMIT,
@@ -46,10 +48,11 @@ class OrderActionService:
         data, error = self._call("/internal/agent/catalog/addresses",
                                  method="GET", read_only=True)
         if error:
-            return f"预检失败：{error}"
+            return ToolError(getattr(error, "kind", "business"), f"预检失败：{error}")
         ids = {a.get("id") for a in (data or []) if isinstance(a, dict)}
         if address_id not in ids:
-            return f"预检未通过：收货地址 id={address_id} 不存在，请重新选择收货地址。"
+            return ToolError(
+                "business", f"预检未通过：收货地址 id={address_id} 不存在，请重新选择收货地址。")
         return ""
 
     def precheck_items(self, normalized: list[dict]) -> str:
@@ -58,7 +61,7 @@ class OrderActionService:
             "/internal/agent/catalog/all", method="GET", read_only=True,
             params={"limit": order_service_config.catalog_page_limit})
         if error:
-            return f"预检失败：{error}"
+            return ToolError(getattr(error, "kind", "business"), f"预检失败：{error}")
         products = [p for p in (data or []) if isinstance(p, dict)]
         capped = len(products) >= order_service_config.catalog_page_limit
         index = {}
@@ -72,20 +75,26 @@ class OrderActionService:
             if product is None:
                 if capped:
                     continue
-                return (f"预检未通过：商品 id={item['productId']} 不在售（可能已下架），"
-                        f"请重新选择商品。")
+                return ToolError(
+                    "business",
+                    f"预检未通过：商品 id={item['productId']} 不在售（可能已下架），"
+                    f"请重新选择商品。")
             sku = product["skus"].get(item["skuId"])
             if sku is None:
-                return (f"预检未通过：商品「{product['name']}」没有 skuId={item['skuId']} "
-                        f"这个规格，请重新选择规格。")
+                return ToolError(
+                    "business",
+                    f"预检未通过：商品「{product['name']}」没有 skuId={item['skuId']} "
+                    f"这个规格，请重新选择规格。")
             try:
                 stock = int(sku.get("stock") or 0)
             except (TypeError, ValueError):
                 stock = 0
             if stock < item["quantity"]:
                 spec = sku.get("specText") or "默认规格"
-                return (f"预检未通过：商品「{product['name']}」（{spec}）库存只剩 {stock} 件，"
-                        f"不够 {item['quantity']} 件；可以少买几件或换个规格。")
+                return ToolError(
+                    "business",
+                    f"预检未通过：商品「{product['name']}」（{spec}）库存只剩 {stock} 件，"
+                    f"不够 {item['quantity']} 件；可以少买几件或换个规格。")
         return ""
 
     def precheck_order_status(self, order_no: str, allowed: set, action_cn: str) -> str:
@@ -93,15 +102,16 @@ class OrderActionService:
         data, error = self._call("/internal/agent/orders/query",
                                  {"orderNo": order_no, "limit": 1}, read_only=True)
         if error:
-            return f"预检失败：{error}"
+            return ToolError(getattr(error, "kind", "business"), f"预检失败：{error}")
         orders = [o for o in (data or []) if isinstance(o, dict)]
         if not orders:
-            return f"预检未通过：没查到你名下的订单 {order_no}，请核对订单号。"
+            return ToolError("business", f"预检未通过：没查到你名下的订单 {order_no}，请核对订单号。")
         order = orders[0]
         status = str(order.get("status") or "")
         if status not in allowed:
             label = order.get("statusLabel") or status or "未知状态"
-            return f"预检未通过：订单 {order_no} 当前是「{label}」，不能{action_cn}。"
+            return ToolError(
+                "business", f"预检未通过：订单 {order_no} 当前是「{label}」，不能{action_cn}。")
         return ""
 
     def prepare_order(self, items: list[dict], address_id: int | None = None) -> str:
@@ -221,7 +231,7 @@ class OrderActionService:
             f"退款原因 {summary.get('refundReason') or '未填写'}。")
 
     @staticmethod
-    def clean_order_nos(order_nos) -> list:
+    def clean_order_nos(order_nos: str | list[str] | tuple[str, ...]) -> list[str]:
         """把模型可能传成字符串/列表的订单号收敛成去重列表（保持原顺序）。"""
         if isinstance(order_nos, str):
             raw_items = order_nos.replace("，", ",").replace("、", ",").replace(" ", ",").split(",")
@@ -238,7 +248,9 @@ class OrderActionService:
             cleaned.append(no)
         return cleaned
 
-    def batch_result(self, action_cn: str, order_nos, single) -> str:
+    def batch_result(self, action_cn: str,
+                     order_nos: str | list[str] | tuple[str, ...],
+                     single: Callable[[str], str]) -> str:
         """批量执行单条草稿工具并汇总；单条失败不中断其余。"""
         cleaned = self.clean_order_nos(order_nos)
         if not cleaned:

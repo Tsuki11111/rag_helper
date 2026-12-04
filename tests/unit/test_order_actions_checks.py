@@ -291,6 +291,19 @@ def _check_batch_actions() -> list:
         text = prepare_urge_shipments(many)
         if "最多处理" not in text or state["urge_calls"]:
             problems.append(f"批量上限未生效：{text!r} / {state['urge_calls']}")
+
+        # 预检失败（订单状态不允许）也必须计入失败，而不是只看 Java 返回的 400
+        def _post_completed(url, json=None, headers=None, timeout=None):
+            if url.endswith("/orders/query"):
+                return _FakeResp({"code": 200, "data": [{
+                    "orderNo": (json or {}).get("orderNo"), "status": "COMPLETED",
+                    "statusLabel": "已完成"}]})
+            raise AssertionError(f"unexpected POST {url}")
+
+        httpx.post = _post_completed
+        text = prepare_urge_shipments("NO3")
+        if "失败 1 单" not in text or "不能催发货" not in text:
+            problems.append(f"预检失败没有计入批量失败：{text!r}")
     finally:
         httpx.post, httpx.get = real_post, real_get
         reset_tool_context(token)
