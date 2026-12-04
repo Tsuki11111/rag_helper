@@ -3,17 +3,13 @@ import os
 
 from dotenv import load_dotenv
 
+from app.conf.env import read_int
+
 load_dotenv()
 
 
 def _int(name: str, default: int) -> int:
-    raw = os.getenv(name)
-    if raw is None or str(raw).strip() == "":
-        return default
-    try:
-        return int(raw)
-    except (TypeError, ValueError):
-        return default
+    return read_int(name, default)
 
 
 class ServiceConfig:

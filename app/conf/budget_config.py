@@ -20,19 +20,14 @@ import os
 
 from dotenv import load_dotenv
 
+from app.conf.env import read_float
+
 # 与 app/conf/ 下其它配置模块一致：先加载 .env，再读环境变量
 load_dotenv()
 
 
 def _num(name: str, default: float) -> float:
-    """读数值型环境变量；没配或配成非数字就退回默认值（不让一个笔误把服务搞挂）"""
-    raw = os.getenv(name)
-    if raw is None or str(raw).strip() == "":
-        return default
-    try:
-        return float(raw)
-    except ValueError:
-        return default
+    return read_float(name, default)
 
 
 @dataclass

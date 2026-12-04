@@ -3,17 +3,13 @@ import os
 
 from dotenv import load_dotenv
 
+from app.conf.env import read_float
+
 load_dotenv()
 
 
 def _num(name: str, default: float) -> float:
-    raw = os.getenv(name)
-    if raw is None or str(raw).strip() == "":
-        return default
-    try:
-        return float(raw)
-    except (TypeError, ValueError):
-        return default
+    return read_float(name, default)
 
 
 def _int(name: str, default: int) -> int:

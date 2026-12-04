@@ -16,18 +16,13 @@ import os
 
 from dotenv import load_dotenv
 
+from app.conf.env import read_bool, read_float
+
 load_dotenv()
 
 
 def _num(name: str, default: float) -> float:
-    """读数值型环境变量；没配或配成非数字就退回默认值（不让一个笔误把管道搞挂）"""
-    raw = os.getenv(name)
-    if raw is None or str(raw).strip() == "":
-        return default
-    try:
-        return float(raw)
-    except ValueError:
-        return default
+    return read_float(name, default)
 
 
 def _int(name: str, default: int) -> int:
@@ -35,11 +30,7 @@ def _int(name: str, default: int) -> int:
 
 
 def _bool(name: str, default: bool) -> bool:
-    """读布尔型环境变量；没配就退回默认值。接受 1/true/yes/on（大小写不敏感）"""
-    raw = os.getenv(name)
-    if raw is None or str(raw).strip() == "":
-        return default
-    return str(raw).strip().lower() in ("1", "true", "yes", "on")
+    return read_bool(name, default)
 
 
 @dataclass

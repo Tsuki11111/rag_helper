@@ -3,24 +3,17 @@ import os
 
 from dotenv import load_dotenv
 
+from app.conf.env import read_bool, read_float
+
 load_dotenv()
 
 
 def _bool(name: str, default: bool) -> bool:
-    raw = os.getenv(name)
-    if raw is None or str(raw).strip() == "":
-        return default
-    return str(raw).strip().lower() in ("1", "true", "yes", "on")
+    return read_bool(name, default)
 
 
 def _int(name: str, default: int) -> int:
-    raw = os.getenv(name)
-    if raw is None or str(raw).strip() == "":
-        return default
-    try:
-        return max(1, int(float(raw)))
-    except (TypeError, ValueError):
-        return default
+    return max(1, int(read_float(name, default)))
 
 
 class GroundingConfig:
