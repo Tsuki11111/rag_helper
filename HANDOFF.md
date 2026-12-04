@@ -4989,6 +4989,45 @@ ruff（`uv run ruff` 报 program not found），CI 也只跑 pytest + regression
 5 个字段已无读取方；`uvx ruff check` 在改动文件上除测试文件 `globals().update` 模式固有的
 F821 误报外无新增问题（顺手删掉 3e212a4 遗留的 `import os`）。
 
+### 3.130 可读性第三批与注释乱码修复（2026-12-04）
+
+P1 六项 + 一处乱码。每项先补测试再动结构，独立提交；方案经 6 个只读审计 + 6 个独立
+复核（复核意见已吸收：测试先红、capture 接线、ruff 用 `uvx`、文档口径等）。
+
+1. `3ed8534` **#20 `_rag_task` 拆分**：父/子两套记账收口为 `_invoke_rag_subgraph`，
+   16 键结局采集改为纯函数 `_build_sub_outcome`（`capture` 由调用点传入），
+   `_rag_task` 134 → 65 行；新增结局字段值/过滤口径与记账路径两条离线回归。
+2. `ef06249` **#21 返回契约**：`events.py` 新增 `TURN_RESULT_FIELDS` +
+   `build_turn_result`（outcome 必传、未知键 TypeError、默认值每次新建），
+   9 处 return 全部收口；契约测试钉死 12 个字段字面量，另加护栏/敏感/内部事件
+   三条打桩分支用例。表单分支 outcome 恒 `answered` 的口径分裂按原计划保留。
+3. `2a5d768` **#24 `QueryRunRecord`**：26 个业务字段 + `datetime`/`_id` 的 total=False
+   契约，4 个写入点一字未动；未知键只告警照常落库。AST 测试守住「4 处写入直传
+   dict 且键都在契约里」；文件头 `run_query_graph` / `segment=resume` / `OUTCOME_*`
+   出处的过期说明一并更正（HANDOFF §8.4 与 evaluation-plan 同一说法同步）。
+4. `b2dd0af` **#22 `ResolvedProduct`**：三个构造器统一 10 键，删 `product_ids` /
+   `model_names` 两个零读取死键与 `ProductEntry.product_id`；节点侧键名转换抽成
+   `_align_result_from_resolved`。补节点级接线用例（打桩改写/解析），覆盖原先在
+   无 Mongo 环境零覆盖的 confirmed 路径。需求 2.19 同步（补 `unavailable`、删 `model_names`）。
+5. `bbb9b33` **#23 `Chunk`**：`Chunk(TypedDict, total=False)` 20 键（切分/产品名/
+   向量/稳定键/政策），7 个导入节点补注解；AST 测试断言节点读的键都在声明内，
+   另有 7 个模块的 import 冒烟。变量名与执行顺序未动。
+6. `4456450` + `012fb72` **#25 `_retry_pause`**：三处重试收尾收口；补 body code=503
+   回归，再把退避序列钉成 `[0.3, 0.6]`、写操作为空（原先 sleep 打桩成空函数，
+   helper 方向写反也抓不住）。
+7. `9116f2b` **注释乱码**：`agent_pb2_grpc.py` 的 `Converse`/`Stop` docstring 是
+   protoc 按本地 GBK 读 UTF-8 proto 注释留下的乱码；从 `proto/agent.proto` 重新生成
+   并保留仓库惯例的包路径 import。全仓其余文本文件复查为合法 UTF-8、无 U+FFFD。
+
+**验证**：`pytest -q` 150 passed / 22 skipped；`python -m app.core.regression`
+42 通过 / 7 跳过 / 0 失败；`uvx ruff check` 仅剩既有告警（测试文件 `globals().update`
+的 F821 误报、`node_document_split` 的 Dict/Any、main_agent 的 8 个 F401）。
+**未做真实问答冒烟**：本机 Docker 未启动（无 Mongo/Milvus/Redis），需要时在联合
+环境核对 `query_runs.sub_outcomes` 仍 16 键、`topk_*` 与 evidence 口径不变。
+
+**顺带发现（未改）**：`agent_pb2.pyi` 停留在 2026-10-21，缺 11 月加入的表单字段
+（`FormResult`、`forms`、`FormOption` 等），只影响 IDE 补全；要不要重新生成待定。
+
 ## 4. 已知陷阱（踩过的坑，务必注意）
 
 
