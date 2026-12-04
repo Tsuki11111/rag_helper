@@ -509,9 +509,9 @@ Neo4j **不存正文**；查询时拿 `chunk_id` 回 Milvus 取 `content`。
 问题经 NFKC + casefold + 去空白/零宽 + 去标点后去重计数。
 `gap_id = sha1(归一化问题)[:12]` —— 状态挂在这个 id 上，与聚合顺序、展示排序无关。
 
-> 现状（2026-12-04 复核）：顶层 `query_runs.outcome` 不写 `no_match`（它只在
-> `sub_outcomes[].outcome` 里），生产记录上缺口报表实际只靠 `web_only` 命中。
-> 见 HANDOFF §3.131。
+> 2026-12-04 起：子图派发过、且全部判 `no_match` 的轮次，`_finalize_turn` 会把
+> 顶层 `query_runs.outcome` 提升为 `no_match`，缺口报表不再只靠 `web_only`。
+> 见 HANDOFF §3.132。
 
 **流程**：
 
@@ -1030,7 +1030,8 @@ Service + Protocol + 构造注入；图型 agent 的节点仍是 LangGraph 直�
    拿到回复，落库失败不阻塞事件）、
    返回 `TURN_RESULT_FIELDS` 固定键集（`app/agent/runtime/events.py::build_turn_result`）：
    run_id / reply / outcome / error / usage_text / usage / images / products / forms /
-   web_only / sub_outcomes / grounding。
+   web_only / sub_outcomes / grounding。子图派发过、且全部判 `no_match` 时，顶层
+   `outcome` 提升为 `no_match`（知识缺口报表口径，2026-12-04 决策）。
 
 **答案锚点为什么固定在「首次回答」**：重复提问时把上一次答案再传给下一轮，
 会形成「传话游戏」——每轮在上次文本上微调，多轮后越漂越远。锚点用 SETNX

@@ -201,7 +201,7 @@ def _tier_of(info: Dict[str, Any]) -> int:
     outcome = info.get("outcome")
     if outcome in ("no_match", "error", "blocked"):
         return 0
-    # 认不出产品 → 图中断问用户。**它压根没跑到检索**，所以不能按 topk_local 判它召回弱
+    # 认不出产品 → 子图把候选交回主 agent 问用户。**它压根没跑到检索**，所以不能按 topk_local 判它召回弱
     if outcome == "waiting_user":
         return 1
     if info.get("web_only"):

@@ -125,7 +125,8 @@ class QueryRunRecord(TypedDict, total=False):
     session_id: str
     tenant_id: str                           # 无租户时写空串，不写 None
     question: str
-    # 顶层结局由主 agent 写：answered / blocked / rejected / paused / error。
+    # 顶层结局由主 agent 写：answered / no_match / blocked / rejected / paused / error。
+    # no_match 由子图结局提升而来（全部派发都 no_match 时，见 main_agent._finalize_turn）；
     # OUTCOME_* 里的 no_match / waiting_user 只出现在 sub_outcomes[].outcome。
     outcome: str
     answer_chars: int
@@ -218,9 +219,9 @@ def list_knowledge_gaps(days: float = 7.0, limit: int = 20) -> List[Dict[str, An
     两者都说明**知识库缺这块内容**。同一个问题被反复问到更值得补，所以按问题去重计数、
     次数多的排前面（不是按时间）。
 
-    现状（2026-12-04 复核）：顶层 `outcome` 不写 `no_match`（它属于
-    `sub_outcomes[].outcome`），生产记录里这条 OR 实际只靠 `web_only` 命中；
-    保留该条件只为兼容历史数据。
+    现状（2026-12-04 起）：顶层 `outcome` 的 `no_match` 由子图结局提升而来
+    （一次派发都没有的纯对话轮不会误判）；`web_only` 是另一条独立信号。
+    保留 OR 是为了兼容提升之前的历史记录。
 
     :return: `[{"question", "count", "last_at", "local", "web", "samples"}...]`
     """

@@ -5060,10 +5060,30 @@ P1 六项 + 一处乱码。每项先补测试再动结构，独立提交；方�
    `no_match`（它由 `judge_outcome` 产出，只进 `sub_outcomes[].outcome`），而
    `list_knowledge_gaps` 与 `knowledge_gaps._is_gap_run` 都查顶层 `no_match` ——
    生产记录上知识缺口报表实际只靠 `web_only` 命中。已在两处注释与 §8.4 标注；
-   是否把子图 `no_match` 提升到顶层需要单独决策（会改变报表口径与历史对比）。
+   用户随后决定把子图 `no_match` 提升到顶层，见 §3.132。
 
 **验证**：`pytest -q` 155 passed / 22 skipped；`python -m app.core.regression`
 42 通过 / 7 跳过 / 0 失败。
+
+### 3.132 子图 `no_match` 提升为顶层结局（2026-12-04）
+
+**为什么**：知识缺口报表（`list_knowledge_gaps` / `knowledge_gaps._is_gap_run`）读的是
+`query_runs.outcome`，而顶层此前只有执行状态（answered / blocked / rejected / paused /
+error），子图 `judge_outcome` 判的 `no_match` 只留在 `sub_outcomes[].outcome` 里 ——
+生产记录上缺口报表实际只靠 `web_only` 命中（§3.131 记录）。
+
+**规则**（`_finalize_turn`）：顶层 `answered`、**至少派发过一次**、且**全部**子图派发
+都是 `no_match` → 顶层改写为 `no_match`。一次派发都没有（纯对话 / 订单工具）不提升；
+多次派发里只要有一次检索答上了就不提升（知识库并非没有这块内容）；`paused` / `error`
+保持原结局。返回值与 `query_runs` 同一口径；答案锚点只写 `answered` 轮，提升后的
+兜底回答不再被锚定。
+
+**影响面**：知识缺口报表与 eval 的 `_tier_of`（no_match 归「没答上来」第一档）开始
+真正命中；`by_outcome` 分布会多出 no_match；历史记录不变（旧记录没有子图数据，
+仍可能只靠 `web_only`）。
+
+**验证**：新增 `_check_no_match_promotion`（全部 no_match / 混合 / 暂停 / 无派发四例，
+外加运行记录 outcome 序列与答案锚点写入次数）；全量 `pytest -q` 156 passed / 22 skipped。
 
 ## 4. 已知陷阱（踩过的坑，务必注意）
 
@@ -6526,14 +6546,14 @@ chunk 返回 usage。
 
 两个名字容易混：**知识盲区看的是「内容缺什么」，被拦下的看的是「谁在打」** —— 前者驱动补文档，后者驱动看安全。
 
-> 现状（2026-12-04 复核）：顶层 `outcome` 不写 `no_match`（它只出现在
-> `sub_outcomes[].outcome`），所以生产记录上「知识盲区」实际只靠 `web_only` 命中。
-> 见 §3.131。
+> 2026-12-04 起：子图派发过、且全部判 `no_match` 的轮次，顶层 `outcome` 提升为
+> `no_match`（`_finalize_turn`），知识盲区报表不再只靠 `web_only`；见 §3.132。
 
 **子图结局（`sub_outcomes[].outcome`）七档**，判定逻辑在
 `product_kb/domain/outcome.py::judge_outcome()`（2026-10-12 从 `query_service` 搬来）。
-顶层 `query_runs.outcome` 由主 agent 写，只有 `answered` / `blocked` / `rejected` /
-`paused` / `error` 五档；`no_match` / `waiting_user` 只属于子图结局。
+顶层 `query_runs.outcome` 由主 agent 写：`answered` / `no_match` / `blocked` /
+`rejected` / `paused` / `error`（`no_match` 由子图全部派发 no_match 时提升而来，
+见 §3.132）；`waiting_user` 只属于子图结局。
 
 | 值 | 什么情况 |
 |---|---|

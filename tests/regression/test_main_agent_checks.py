@@ -1162,6 +1162,71 @@ def _check_turn_result_branches() -> list:
     return problems
 
 
+def _check_no_match_promotion() -> list:
+    """
+    离线自测：子图 no_match 提升为顶层结局
+
+    知识缺口报表读的是 `query_runs.outcome`，子图的 no_match 不能只留在
+    `sub_outcomes` 里。守四件事：
+    1. 派发过且**全部** no_match、正常作答 → 顶层 no_match（返回值与落库同口径）；
+    2. 多次派发里有一次答上了 → 保持 answered（知识库并非没有这块内容）；
+    3. 暂停轮保持 paused（本轮作废，不参与缺口统计）；
+    4. 没有派发（纯对话 / 订单工具）→ 保持 answered。
+
+    顺带钉住「答案锚点只写 answered 轮」：提升成 no_match 后不再锚定兜底回答。
+
+    :return: 问题描述列表，空表示通过
+    """
+    from app.core.usage_tracker import UsageAccumulator
+
+    problems = []
+    saved_runs: list = []
+    prior_calls: list = []
+    real = {name: getattr(_ma, name) for name in (
+        "_safe_save", "_save_prior_answer", "save_query_run")}
+    _ma._safe_save = lambda *a, **k: None
+    _ma._save_prior_answer = lambda *a, **k: prior_calls.append(a)
+    _ma.save_query_run = saved_runs.append
+    ctx = _TurnContext(session_id="selftest_no_match", message="自测问题",
+                       run_id="rt_no_match", emit=lambda ev: None)
+
+    def _turn(outcome, sub_outcomes):
+        return {"reply": "兜底答案", "outcome": outcome, "error_msg": "",
+                "forms": [], "sub_outcomes": sub_outcomes, "sub_images": [],
+                "sub_products": [], "acc": UsageAccumulator(), "grounding": {}}
+
+    try:
+        cases = {
+            "全部 no_match": _finalize_turn(
+                ctx, _turn("answered", [{"outcome": "no_match"}])),
+            "混合结局": _finalize_turn(ctx, _turn("answered", [
+                {"outcome": "no_match"}, {"outcome": "answered"}])),
+            "暂停轮": _finalize_turn(
+                ctx, _turn("paused", [{"outcome": "no_match"}])),
+            "无派发": _finalize_turn(ctx, _turn("answered", [])),
+        }
+    except Exception as e:
+        problems.append(f"跑 no_match 提升时抛异常：{type(e).__name__}: {e}")
+        return problems
+    finally:
+        for name, fn in real.items():
+            setattr(_ma, name, fn)
+
+    expect = {"全部 no_match": "no_match", "混合结局": "answered",
+              "暂停轮": "paused", "无派发": "answered"}
+    for name, got in cases.items():
+        if got.get("outcome") != expect[name]:
+            problems.append(
+                f"{name} 顶层 outcome 不对：期望 {expect[name]}，实得 {got.get('outcome')!r}")
+    run_outcomes = [r.get("outcome") for r in saved_runs]
+    if run_outcomes != ["no_match", "answered", "paused", "answered"]:
+        problems.append(f"运行记录 outcome 序列不对：{run_outcomes!r}")
+    # 只有「混合结局」「无派发」两轮 answered：应各写一次锚点
+    if len(prior_calls) != 2:
+        problems.append(f"答案锚点写入次数不对：{len(prior_calls)}（应 2）")
+    return problems
+
+
 PURE_CHECKS = [
     ("_check_history_product_context", _check_history_product_context),
     ("_check_fact_ledger", _check_fact_ledger),
@@ -1181,6 +1246,7 @@ PURE_CHECKS = [
     ("_check_rag_task_outcome_shape", _check_rag_task_outcome_shape),
     ("_check_invoke_rag_subgraph_accounting", _check_invoke_rag_subgraph_accounting),
     ("_check_turn_result_branches", _check_turn_result_branches),
+    ("_check_no_match_promotion", _check_no_match_promotion),
 ]
 
 MONGO_CHECKS = [

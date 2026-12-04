@@ -260,11 +260,13 @@ except Exception as exc:
 | 第 3 批 | `3ed8534`（#20）`ef06249`（#21）`2a5d768`（#24）`b2dd0af`（#22）`bbb9b33`（#23）`4456450` + `012fb72`（#25） | `pytest -q` 150 / 22；`app.core.regression` 42 / 7 / 0；每项独立提交，新增 6 个单测/回归用例文件或检查 |
 | 顺带修复 | `9116f2b` | `agent_pb2_grpc.py` 的 RPC 注释乱码（protoc 按 GBK 读 UTF-8 proto 所致），从 proto 重新生成 |
 | 第三批审查收尾 | `375abcb`（测试）+ 本提交（注释与文档） | `pytest -q` 155 / 22；`app.core.regression` 42 / 7 / 0 |
+| 知识缺口顶层 no_match | 本提交 | 全部子图派发都 no_match 时提升为顶层结局，见 HANDOFF §3.132；`pytest -q` 156 / 22 |
 
 第 3 批每项都按复核意见先补测试再动结构；`capture_evidence` 接线、返回键集、
 解析器键集、切片字段读取、运行记录字段、重试退避序列都有自动断言。
-独立复核后又补了一轮断言加固与文档校正（上一行），并记录了知识缺口报表的
-既有语义缺口（顶层 `outcome` 不写 `no_match`，详见 HANDOFF §3.131）。
+独立复核后又补了一轮断言加固与文档校正（见上两行），并记录了知识缺口报表的
+既有语义缺口（顶层 `outcome` 不写 `no_match`）；该缺口随后已按用户决定修复
+（HANDOFF §3.132）。
 
 **未覆盖**：本机 Docker 未启动（无 Mongo/Milvus/Redis），第 3 批要求的「真实问答冒烟」
 没有执行；需要时在联合环境跑一轮问答，核对 `query_runs.sub_outcomes` 仍是 16 键、

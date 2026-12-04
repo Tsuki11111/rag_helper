@@ -856,11 +856,23 @@ def _execute_turn(ctx: _TurnContext, messages: list, t0: float) -> dict:
 
 
 def _finalize_turn(ctx: _TurnContext, turn: dict) -> dict:
-    """落库 + 收尾事件 + 运行记录（暂停轮不存半截回复 —— 本轮作废）。"""
+    """落库 + 收尾事件 + 运行记录（暂停轮不存半截回复 —— 本轮作废）。
+
+    子图派发过、且全部判 no_match 的轮次，顶层结局提升为 no_match ——
+    知识缺口报表读的是 `query_runs.outcome`（2026-12-04 决策）。
+    """
     reply = turn["reply"]
     outcome = turn["outcome"]
     error_msg = turn["error_msg"]
     sub_outcomes = turn["sub_outcomes"]
+    # 子图判定「一条参考都没有」时提升为顶层结局：知识缺口报表读的是
+    # `query_runs.outcome`，只把 no_match 留在 sub_outcomes 里等于没记录
+    # （2026-12-04 决策）。只提升正常作答、且**全部**派发都是 no_match 的轮次：
+    # 有一次检索答上了就说明知识库有这块内容；暂停/错误保持原结局。
+    if outcome == "answered" and sub_outcomes and all(
+            isinstance(o, dict) and o.get("outcome") == "no_match"
+            for o in sub_outcomes):
+        outcome = "no_match"
     grounding = turn.get("grounding") or {}
     # 图片 URL 统一按当前 MINIO_PUBLIC_ENDPOINT 重写：知识库导入时固化的主机名
     # 可能在部署换 IP 后失效，但对象路径不变（见 minio_config.normalize_image_url）
