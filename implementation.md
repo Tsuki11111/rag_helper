@@ -166,9 +166,6 @@
 
 | 参数 | 默认 | 作用 |
 |---|---|---|
-| `CONFIRM_SCORE_THRESHOLD` | 0.85 | 产品名向量相似度 ≥ 此值直接确认 |
-| `CANDIDATE_SCORE_THRESHOLD` | 0.6 | ≥ 此值作为候选问用户 |
-| `MAX_CANDIDATE_OPTIONS` / `MAX_NEAR_OPTIONS` | 3 / 3 | 候选与近似候选上限 |
 | `DENSE_TOP_K` / `HYDE_TOP_K` / `SEARCH_EF` | 10 / 10 / 64 | 向量路召回数 / HyDE 路召回数（两路分开调）/ HNSW ef |
 | `BM25_TOP_K` / `BM25_K1` / `BM25_B` | 10 / 1.5 / 0.75 | BM25 召回数 / 词频饱和 / 长度归一 |
 | `RRF_WEIGHT_BM25` | 0.2 | BM25 在 RRF 中的权重（低于向量/HyDE；产品识别已拆到 resolver） |

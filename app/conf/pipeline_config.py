@@ -6,13 +6,12 @@
 不配 `.env` 时行为与从前一模一样，配了就生效、不用改代码（与 `budget_config` 同一条理念）。
 
 分两组：
-- **查询侧**（product_helper 检索图）：产品名对齐阈值 / 各路召回 TOP_K / RRF / 重排 / 生成上下文
+- **查询侧**（product_helper 检索图）：各路召回 TOP_K / RRF / 重排 / 生成上下文
 - **导入侧**（import 图）：切片长度 / 图谱抽取批次 / 产品名识别上下文 / 入库批次
 
 **只收「运行时可调」的参数**；文案、字段名、状态枚举这类代码逻辑常量不在此列。
 """
 from dataclasses import dataclass
-import os
 
 from dotenv import load_dotenv
 
@@ -35,13 +34,6 @@ def _bool(name: str, default: bool) -> bool:
 
 @dataclass
 class PipelineConfig:
-    # --- 查询侧：产品名对齐（node_item_name_confirm）---
-    confirm_score_threshold: float    # ≥ 该值直接确认
-    candidate_score_threshold: float  # ≥ 该值作为候选问用户
-    max_candidate_options: int
-    max_near_options: int
-    item_search_limit: int            # 产品名检索的匹配数
-
     # --- 查询侧：五路召回 ---
     dense_top_k: int                  # 向量路每路召回数
     hyde_top_k: int                   # HyDE 路召回数（与向量路分开调：HyDE 假文档更发散，不宜一起放大）
@@ -85,12 +77,6 @@ class PipelineConfig:
 
 
 pipeline_config = PipelineConfig(
-    # 查询侧：产品名对齐
-    confirm_score_threshold=_num("CONFIRM_SCORE_THRESHOLD", 0.85),
-    candidate_score_threshold=_num("CANDIDATE_SCORE_THRESHOLD", 0.6),
-    max_candidate_options=_int("MAX_CANDIDATE_OPTIONS", 3),
-    max_near_options=_int("MAX_NEAR_OPTIONS", 3),
-    item_search_limit=_int("ITEM_SEARCH_LIMIT", 5),
     # 查询侧：五路召回
     dense_top_k=_int("DENSE_TOP_K", 10),
     hyde_top_k=_int("HYDE_TOP_K", 10),

@@ -143,105 +143,6 @@ def _check_input_guard_shortcut() -> list:
     return problems
 
 
-def _check_item_name_alignment() -> list:
-    """
-    离线自测：手填 / 模糊写法要能被对齐到标准名（**字面优先、向量兜底**）
-
-    三层守护：
-    1) **字面直通**（纯逻辑，不依赖服务）：回灌标准名原文必须精确命中；
-       唯一子串 / token 集包含（顺序无关）直通；**多命中与短词不直通**（防误伤）
-       —— 2026-10-11 新增：此前向量把「GS3104T-PRO」类名字卡在 0.6~0.85 反复追问
-    2) **静默归零**的坑（2026-10-04 踩过）：非标准写法必须能拉到库里的标准名 ——
-       拿对不上的串当 Milvus 过滤器 → 0 条切片 → 本地检索整段归零、答案全来自联网
-    3) **库里没有的名字不能硬凑**：硬凑一个不相干的产品，比 0 条更糟
-
-    :return: 问题描述列表，空表示通过
-    """
-    from app.core.error_policy import degrade as _degrade
-
-    problems = []
-
-    # ── 1) 字面匹配（函数级，纯逻辑）──
-    fake = ["Alpha GS100 机械键盘", "Beta GS100 无线鼠标"]
-    pure_cases = [
-        ("Alpha GS100 机械键盘", "Alpha GS100 机械键盘", "回灌标准名原文 → 精确命中"),
-        ("Alpha GS100", "Alpha GS100 机械键盘", "唯一子串 → 包含直通"),
-        ("Beta 无线鼠标", "Beta GS100 无线鼠标", "token 顺序无关 → 集包含直通"),
-        ("GS100", "", "两条都命中 → 不唯一 → 不直通（留给向量/用户）"),
-        ("键盘", "", "过于短词 → 不直通"),
-    ]
-    for raw, expect, desc in pure_cases:
-        got = _match_one(raw, fake)
-        if got != expect:
-            problems.append(f"字面[{desc}]：{raw!r} 期望 {expect!r}，实得 {got!r}")
-
-    # ── 1b) 特征型号 token（2026-10-14 联想拯救者案例：中文品牌+英文标准名）──
-    legion = "Lenovo Legion Y9000P IRX8 和 Legion R9000P ARX8"
-    fake2 = [legion, "联想 Z35 打印机"]
-    feat_cases = [
-        ("联想拯救者R9000P", legion, "中文品牌写法 → 靠 r9000p 特征 token 直通"),
-        ("r9000p", legion, "光报型号 → 直通"),
-    ]
-    for raw, expect, desc in feat_cases:
-        got = _match_one(raw, fake2)
-        if got != expect:
-            problems.append(f"特征token[{desc}]：{raw!r} 期望 {expect!r}，实得 {got!r}")
-    if _match_one("R9", fake2) != "":
-        problems.append("「R9」不该直通（型号 token 太短、不足以识别）")
-    # 特征 token 命中但**多条标准名共享它** → 不唯一 → 不直通（交给向量/用户）
-    if _match_one("拯救者 X100", ["Foo X100 甲", "Bar X100 乙"]) != "":
-        problems.append("「X100」被两条标准名共享，不该直通")
-    if _match_one("拯救者 X100", ["Foo X100 甲"]) != "Foo X100 甲":
-        problems.append("特征 token 唯一命中时没有直通")
-
-    # ── 2/3) 组合链路（字面 + 向量，需要真库）──
-    try:
-        client = get_milvus_client()
-        if client is None:
-            return problems + ["Milvus 不可用，跳过组合链路部分"]
-        rows = client.query(collection_name=milvus_config.item_name_collection,
-                            filter="", output_fields=["item_name"], limit=100)
-        stored = {r.get("item_name") for r in rows if r.get("item_name")}
-    except Exception as e:
-        _degrade(NODE_NAME, "自测读取标准名", None, e)
-        return problems
-    if not stored:
-        return problems + ["__SKIP__: kb_item_names 为空，先把文档导入"]
-    # 组合链路用当前库里真实存在的「万用表 / 烫金机」做样本。
-    # 联想拯救者/GANSS 文档已由用户主动删除，不再作为前置条件；
-    # 中文品牌 + 英文型号的特征 token 逻辑由上面的 fake2 纯逻辑覆盖。
-    required_samples = ("万用表", "烫金")
-    if not all(any(sample in name for name in stored) for sample in required_samples):
-        return problems + ["__SKIP__: 当前知识库缺少万用表/烫金机样本，组合链路待全量导入"]
-
-    def _resolve(raw: str) -> str:
-        """组合链路：字面直通 → 向量确认 → 最佳候选；空串表示对不上"""
-        literal, remaining = _literal_match([raw])
-        if literal["confirmed_item_names"]:
-            return literal["confirmed_item_names"][0]
-        if remaining:
-            align = step_5_align_item_names(step_4_vectorize_and_query(remaining))
-            confirmed = align.get("confirmed_item_names") or []
-            if confirmed:
-                return confirmed[0]
-            cands = align.get("candidates") or []
-            return (cands[0].get("item_name") or "") if cands else ""
-        return ""
-
-    for raw in ["hak180烫金机", "Hak180烫金机", "万用表"]:
-        got = _resolve(raw)
-        if not got:
-            problems.append(f"{raw!r} 既没确认也没进候选（本地检索会归零）")
-        elif got not in stored:
-            problems.append(f"{raw!r} 对齐出了库里没有的名字 {got!r}")
-
-    for raw in ["小米15", "完全不存在的型号XYZ"]:
-        got = _resolve(raw)
-        if got:
-            problems.append(f"库里没有的 {raw!r} 被硬凑成了 {got!r}")
-    return problems
-
-
 def _check_unknown_product_no_match() -> list:
     """
     离线自测：未知产品直接 no_match，只有真实候选才转 waiting_user。
@@ -351,10 +252,6 @@ MONGO_CHECKS = [
     ("_check_input_guard_shortcut", _check_input_guard_shortcut),
 ]
 
-MILVUS_CHECKS = [
-    ("_check_item_name_alignment", _check_item_name_alignment),
-]
-
 def _assert_passed(fn) -> None:
     """把 `_check_*` 的「空列表 = 通过」契约翻译成 pytest。
 
@@ -378,10 +275,4 @@ def test_confirm_pure(name, fn):
 @pytest.mark.integration
 @pytest.mark.parametrize("name,fn", MONGO_CHECKS, ids=[n for n, _ in MONGO_CHECKS])
 def test_confirm_mongo(name, fn, mongo_ready):
-    _assert_passed(fn)
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("name,fn", MILVUS_CHECKS, ids=[n for n, _ in MILVUS_CHECKS])
-def test_confirm_milvus(name, fn, milvus_ready):
     _assert_passed(fn)

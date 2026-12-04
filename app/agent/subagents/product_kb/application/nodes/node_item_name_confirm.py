@@ -3,15 +3,11 @@
 
 节点作用：判断用户问的是**哪个产品**，以便定位到对应手册。
 
-流程（4 步，2026-11-16 实体链接改造）：
+流程（2026-11-16 实体链接改造）：
 1. LLM 只做 query 改写（代词消解），不再让模型从 catalog 里挑产品名
 2. 产品身份交给 product_resolver：别名/型号/部件映射 + BM25 候选
-3. resolved:
-   - confirmed → 写入 state，继续检索
-   - candidates → 候选卡片，need_confirm，本轮结束
-   - none → 固定 NO_MATCH_ANSWER，按 no_match 结束
-   - confirmed 但缺规格（如烫金膜盒的全幅/半幅）→ 询问规格
-4. 证据检索用 product_id 过滤，不再让 LLM 猜 item_names。
+3. confirmed → 写入 state 继续检索；candidates → 候选卡片结束本轮；
+   none → NO_MATCH_ANSWER 按 no_match 结束；缺规格 → 询问规格。
 
 **子图不读写会话历史**（无状态化收尾，2026-10-12）：历史归主 agent，
 本轮上下文由主 agent 在 task 描述里携带。
@@ -24,21 +20,15 @@ from typing import Any, Dict, List
 
 from langchain.messages import HumanMessage, SystemMessage
 
-from app.clients.milvus_clients import dense_search, get_milvus_client
-from app.conf.milvus_config import milvus_config
 from app.core.load_prompt import load_prompt
 from app.core.error_policy import (
     CONTENT_REJECTED_ANSWER,
-    ErrorKind,
     degrade,
-    degrade_dependency,
     is_content_rejected,
 )
 from app.core.input_guard import INPUT_GUARD_ANSWER, check_user_input
 from app.core.retry import invoke_with_retry
 from app.core.logger import logger
-from app.conf.pipeline_config import pipeline_config
-from app.lm.embedding_utils import generate_embeddings
 from app.lm.lm_utils import get_llm_client
 from app.agent.subagents.product_kb.domain.outcome import SERVICE_UNAVAILABLE_ANSWER
 from app.agent.subagents.product_kb.domain.state import QueryGraphState
@@ -47,11 +37,6 @@ from app.utils.task_utils import add_running_task, add_done_task
 
 # 节点名，与 main_graph.py 中 add_node 注册的名称保持一致，用于日志前缀
 NODE_NAME = "node_item_name_confirm"
-
-# --- 配置参数 ---
-# 相似度阈值 / 候选数 / 检索条数等调参集中在 app/conf/pipeline_config.py（.env 可覆盖）：
-#   confirm_score_threshold（≥ 确认）、candidate_score_threshold（≥ 候选）、
-#   max_candidate_options、max_near_options、item_search_limit
 
 # 认不出产品时的提示语（有候选时由调用方展示给用户）
 CLARIFY_QUESTION = "「{query}」没能锁定到具体产品，你想问的是下面哪一个？"
@@ -205,286 +190,6 @@ def step_3_rewrite_query(query: str, history: List[Dict[str, Any]]) -> Dict[str,
         if is_content_rejected(e):
             return {**result, "rejected": True}
         return result
-
-
-def step_4_vectorize_and_query(item_names: List[str]) -> List[Dict[str, Any]]:
-    """
-    步骤 4: 把提取出的产品名向量化，在 kb_item_names 中检索库里的标准产品名
-
-    批量生成向量以减少 API 调用；逐个检索以保证结果与产品名一一对应。
-    kb_item_names 只存稠密向量，故走 dense_search；正文切片才用混合检索。
-
-    :param item_names: step3 提取的产品名列表
-    :return: [{"extracted_name": 提取名, "matches": [{"item_name": 标准名, "score": 相似度}]}]
-    """
-    function_name = sys._getframe().f_code.co_name
-    results: List[Dict[str, Any]] = []
-
-    client = get_milvus_client()
-    if client is None:
-        # 这条尤其要紧：产品名对齐挂掉会让所有提问都落到"拒识"，用户只会觉得"什么都查不到"
-        return degrade_dependency(NODE_NAME, "产品名对齐", results, "Milvus 不可用")
-
-    collection_name = milvus_config.item_name_collection
-    if not collection_name:
-        return degrade_dependency(NODE_NAME, "产品名对齐", results,
-                                  "未配置 ITEM_NAME_COLLECTION", ErrorKind.BLOCKED)
-
-    try:
-        embeddings = generate_embeddings(item_names)
-        dense_vectors = embeddings.get("dense") or []
-    except Exception as e:
-        return degrade(NODE_NAME, "产品名向量化", results, e)
-
-    for idx, name in enumerate(item_names):
-        try:
-            if idx >= len(dense_vectors):
-                logger.warning(f"[{NODE_NAME}] [{function_name}] 产品名[{name}]缺少对应向量，跳过")
-                continue
-
-            hits = dense_search(
-                client, collection_name, dense_vectors[idx],
-                # file_title 要一起取：它是候选卡片的「选了会怎样」—— 选了它就用这份手册回答
-                limit=pipeline_config.item_search_limit, output_fields=["item_name", "file_title"],
-                search_params={"ef": 64},
-            )
-            matches = []
-            if hits and hits[0]:
-                for hit in hits[0]:
-                    entity = hit.get("entity") or {}
-                    matches.append({
-                        "item_name": entity.get("item_name"),
-                        "file_title": entity.get("file_title") or "",
-                        # 显式转 float：Milvus 回来的可能是 numpy 标量，
-                        # 而这个值会跟着 clarify 进检查点走 msgpack 序列化，numpy 类型会直接报错
-                        "score": float(hit.get("distance", 0.0) or 0.0),
-                    })
-            results.append({"extracted_name": name, "matches": matches})
-            logger.info(f"[{NODE_NAME}] [{function_name}] [{name}] 检索到{len(matches)}个匹配")
-
-        except Exception as e:
-            # 单个产品名失败不影响其余产品名
-            degrade(NODE_NAME, f"检索产品名[{name}]", None, e)
-
-    return results
-
-
-def step_5_align_item_names(query_results: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """
-    步骤 5: 按相似度把提取名对齐到库中的标准产品名
-
-    规则（优先级 a > b > c > d）：
-      a 只有一个匹配 ≥0.85        → 确认为该产品
-      b 多个匹配 ≥0.85           → 优先取与提取名完全相同的，否则取最高分
-      c 无 ≥0.85 但有 ≥0.6       → 取分数最高的前几个作为候选，交由用户选择
-      d 无 ≥0.6                  → 确认与候选均为空（视为未找到）
-
-    :return: {
-        "confirmed_item_names": [...],   # 已确认的标准产品名
-        "candidates": [...],             # 候选（≥0.6）：每项 {item_name, file_title, score}
-        "near": [...],                   # 连候选都没有时的近似项（<0.6、排名靠前），同结构
-        "corrections": {提取名: 标准名},  # 发生的纠正，供 step6 同步修正改写问题
-    }
-    """
-    function_name = sys._getframe().f_code.co_name
-    confirmed: List[str] = []
-    candidates: List[Dict[str, Any]] = []
-    near: List[Dict[str, Any]] = []
-    corrections: Dict[str, str] = {}
-
-    for res in query_results:
-        extracted_name = (res.get("extracted_name") or "").strip()
-        matches = res.get("matches") or []
-        if not matches:
-            continue
-
-        # 按分数降序，高分优先
-        matches.sort(key=lambda x: x.get("score") or 0, reverse=True)
-        high = [m for m in matches if (m.get("score") or 0) >= pipeline_config.confirm_score_threshold]
-        mid = [m for m in matches if (m.get("score") or 0) >= pipeline_config.candidate_score_threshold]
-
-        # 规则 a：唯一高置信度
-        if len(high) == 1:
-            picked = high[0]["item_name"]
-            confirmed.append(picked)
-            if extracted_name and extracted_name != picked:
-                corrections[extracted_name] = picked
-            continue
-
-        # 规则 b：多个高置信度，优先与提取名完全一致的那个
-        if len(high) > 1:
-            picked = next((m["item_name"] for m in high if m["item_name"] == extracted_name), None)
-            if not picked:
-                picked = high[0]["item_name"]
-            confirmed.append(picked)
-            if extracted_name and extracted_name != picked:
-                corrections[extracted_name] = picked
-            continue
-
-        # 规则 c：无高置信度，取中置信度前几个作为候选
-        if mid:
-            candidates.extend(mid[:pipeline_config.max_candidate_options])
-        # 规则 d：连候选都没有 —— 取分最低线以下、排名靠前的几个当「近似」，
-        # 让用户至少有点可选的，而不是只给一句「没找到」
-        else:
-            low = [m for m in matches if (m.get("score") or 0) < pipeline_config.candidate_score_threshold]
-            near.extend(low[:pipeline_config.max_near_options])
-
-    # 去重但保持顺序（list(set()) 会打乱顺序，候选展示需要稳定）
-    def _dedup(seq):
-        seen, out = set(), []
-        for x in seq:
-            if x and x not in seen:
-                seen.add(x)
-                out.append(x)
-        return out
-
-    def _dedup_opts(seq):
-        """按 item_name 去重，保留首次出现的那个（带着它的 file_title 与分数）"""
-        seen, out = set(), []
-        for o in seq:
-            name = o.get("item_name")
-            if name and name not in seen:
-                seen.add(name)
-                out.append(o)
-        return out
-
-    result = {
-        "confirmed_item_names": _dedup(confirmed),
-        "candidates": _dedup_opts(candidates),
-        "near": _dedup_opts(near),
-        "corrections": corrections,
-    }
-    logger.info(
-        f"[{NODE_NAME}] [{function_name}] 对齐结果：确认={result['confirmed_item_names']}，"
-        f"候选={[c['item_name'] for c in result['candidates']]}，"
-        f"近似={[c['item_name'] for c in result['near']]}，纠正={corrections}"
-    )
-    return result
-
-
-# ──────────────────────── 字面匹配（字面优先，向量兜底）────────────────────────
-# 由来（2026-10-11，见 evolution-plan §4 M3 修复）：用户确认产品后，主 agent 一字不差
-# 回灌标准名，向量相似度却反复卡在 0.6~0.85 区间，形成「确认 → 又候选 → 再问」的循环。
-# 库里的标准名本就只有个位数~几十条 —— 这一层不需要向量，「规范化字符串匹配」更准更稳。
-# 规则取业界名字匹配的标准三板斧（rapidfuzz token_set / 电商 SKU 匹配的确定性版本），
-# **模糊部分不叠 fuzzy 库**：向量层本身就是模糊匹配器，规则管「准」、向量管「糊」。
-
-# 规范化：NFKC（全角→半角）+ casefold + 去掉所有非字母数字与汉字的字符
-_NORM_STRIP_RE = re.compile(r"[^0-9a-z一-鿿]+")
-# token 切分：连续字母数字 或 连续汉字（中英混合串靠它拆）
-_TOKEN_RE = re.compile(r"[0-9a-z]+|[一-鿿]+")
-# 直通的最小长度（规范化后，按字符数）——「烫金机」「键盘」这类泛词不直通，
-# 交给向量 + 用户确认兜底，防误伤
-_LITERAL_MIN_CHARS = 4
-# 「特征 token」的最小长度：含数字的型号类 token（r9000p / gs3104t / er2100）才够格当
-# 连接点；单个数字（「15」）不算特征，太容易误伤
-_FEATURE_MIN_CHARS = 4
-
-
-def _norm_name(s: str) -> str:
-    """规范化：NFKC（全角→半角）→ casefold → 去分隔符（空格 / 连字符 / 下划线等）"""
-    s = unicodedata.normalize("NFKC", s or "").casefold()
-    return _NORM_STRIP_RE.sub("", s)
-
-
-def _name_tokens(s: str) -> set:
-    """token 化：连续字母数字一段、连续汉字一段（顺序无关比较用）"""
-    s = unicodedata.normalize("NFKC", s or "").casefold()
-    return set(_TOKEN_RE.findall(s))
-
-
-def _feature_tokens(s: str) -> set:
-    """提取名里的**特征型号 token**：含数字、长度达标的字母数字 token
-
-    由来（2026-10-14，用户实测）：中文品牌写法对不上英文标准名时
-    （「联想拯救者R9000P」vs「Lenovo Legion Y9000P IRX8 和 Legion R9000P ARX8」），
-    型号是两边唯一可靠的连接点 —— `r9000p` 原样在名字里，但 token 集合包含
-    要求**全部** token 命中，「联想拯救者」对不上就把整条否决了；向量也只有 0.55。
-    """
-    return {t for t in _name_tokens(s)
-            if len(t) >= _FEATURE_MIN_CHARS and any(c.isdigit() for c in t)}
-
-
-def _match_one(extracted: str, std_names: List[str]) -> str:
-    """
-    在全部标准名里给一个提取名找**唯一**的确定性命中；命中不了或不够唯一返回空串
-
-    规则按置信度分级（命中即取最高级）：
-      3 精确：规范化后完全相等（回灌标准名原文走这条）
-      2 包含：一方是另一方的子串（`GS3104T-PRO` ⊂ `GANSS GS3104T-PRO 机械键盘`）
-      1 token 集合包含：提取名的 token 都是标准名的 token（顺序无关，
-        `RS-12 万用表` ↔ `万用表RS-12` 靠这条）；
-        **或** 特征型号 token 命中：含数字的型号类 token（r9000p…）在标准名的
-        token 里原样出现 —— 中文品牌写法对不上英文名时的连接点
-    约束：规范化后长度 ≥ `_LITERAL_MIN_CHARS`；**同级多命中视为不唯一**（返回空，交回向量/用户）
-    """
-    ne = _norm_name(extracted)
-    if len(ne) < _LITERAL_MIN_CHARS:
-        return ""
-    ne_tokens = _name_tokens(extracted)
-    feats = _feature_tokens(extracted)
-    best_level, hits = 0, []
-    for sn in std_names:
-        ns = _norm_name(sn)
-        if ne == ns:
-            level = 3
-        elif ne in ns or ns in ne:
-            level = 2
-        elif ne_tokens and ne_tokens <= _name_tokens(sn):
-            level = 1
-        elif feats and (feats & _name_tokens(sn)):
-            level = 1
-        else:
-            level = 0
-        if level > best_level:
-            best_level, hits = level, [sn]
-        elif level == best_level and level > 0:
-            hits.append(sn)
-    if best_level == 0 or len(hits) != 1:
-        return ""
-    return hits[0]
-
-
-def _load_std_names() -> List[str]:
-    """全量读 kb_item_names 的标准名（量小，现拉现用——导入新文档立即生效，不做缓存）"""
-    try:
-        client = get_milvus_client()
-        if client is None:
-            return []
-        rows = client.query(collection_name=milvus_config.item_name_collection,
-                            filter="", output_fields=["item_name"], limit=1000)
-        return [r.get("item_name") for r in rows if r.get("item_name")]
-    except Exception as e:
-        degrade(NODE_NAME, "字面匹配读取标准名", None, e)
-        return []
-
-
-def _literal_match(item_names: List[str]) -> tuple:
-    """
-    对提取出的产品名做字面匹配；返回 (align 形状的命中结果, 未命中、需转向量的名字列表)
-
-    命中 `corrections` 供 step_6 把 rewritten_query 里的写法替换成标准名 ——
-    下游的 item_name 过滤与 HyDE 都依赖标准名（对不上就是 0 条切片的静默归零）。
-    """
-    names = _load_std_names()
-    if not names:
-        return ({"confirmed_item_names": [], "candidates": [], "near": [],
-                 "corrections": {}}, list(item_names))
-    confirmed, corrections, remaining = [], {}, []
-    for name in item_names:
-        hit = _match_one(name, names)
-        if hit:
-            confirmed.append(hit)
-            if hit != name:
-                corrections[name] = hit
-        else:
-            remaining.append(name)
-    logger.info(
-        f"[{NODE_NAME}] 字面匹配：命中={confirmed}，转向量={remaining}"
-    )
-    return ({"confirmed_item_names": confirmed, "candidates": [], "near": [],
-             "corrections": corrections}, remaining)
 
 
 def step_6_check_confirmation(

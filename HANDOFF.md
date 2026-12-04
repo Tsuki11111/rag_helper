@@ -4952,6 +4952,43 @@ ruff（`uv run ruff` 报 program not found），CI 也只跑 pytest + regression
 `get_session_owner` 在 Mongo 抛错时返回空串且正常记日志；`WEB_MAX_SLOTS=5 → 5`、默认 `2`；
 `domain.outcome` 导入 0.44s。
 
+### 3.129 可读性第二批（2026-12-04）
+
+同一份 [docs/readability-review.md](docs/readability-review.md) 的 P0 余项，按「能删就删」执行，
+共 8 个提交：
+
+1. `bb074f7` importing：`step_6` docstring 从「两层幂等」改正为实际的三层（upsert /
+   按 `file_title` 清理 / 先来先占），并写明 skip 分支也返回 True 的含义；删 `step_4`
+   已写过的 `state["item_name"]` 冗余赋值，函数不再接收 `state`。
+2. `3478d58` `task_utils`：4 处 `setdefault(...).__setitem__(...)` 副作用 lambda 改为具名
+   `mem_op()`，纯读 lambda 不动。
+3. `2c4ed49` 检索图：路由键 `next` → `next_route`、值 `"retry"` → `"retrieve"`，与判定器的
+   `verdict="retry"` 区分；不经过 gRPC、不接 checkpointer，约 10 处。
+4. `a310c21` `save_chat_message` 5 个 List 参数与 3 个 str 参数默认 None 却标成非可空，
+   改 `Optional[...]`；`main_agent._parse_promotion_payload` 手拼 10 键商品卡改用
+   `ProductCard.to_dict()`。
+5. `8afc3f9` `app/core/regression.py`：删退役注释段与 `_probe_redis`（redis 已无用例依赖）、
+   `DEP_CN["redis"]`；`c[3]` 魔法下标改为按依赖集合判断。CASES 仍 49 条。
+6. `3e212a4` 新建 `app/conf/env.py`（`read_float/read_int/read_bool`），各配置模块只留一行
+   包装；原先 15 份复制、同名函数两套语义（夹不夹 >=1）统一为显式一行。
+7. `1bd8706` 订单预检失败改用 `ToolError`，`batch_result` 不再用 `is_failure_text` 匹配
+   「预检未通过」前缀判成败（改文案会静默把失败算成成功）；补一条回归用例。
+8. **死代码删除**：`node_item_name_confirm` 的 `step_4_vectorize_and_query` /
+   `step_5_align_item_names` / 字面匹配层（`_norm_name`、`_name_tokens`、`_match_one`、
+   `_load_std_names`、`_literal_match` 等，735 → 444 行）—— 2026-11-16 实体链接改造后
+   生产路径只调 `step_3` 与 `step_6`。连带删除：
+   - `pipeline_config` 的 5 个无读取字段（`confirm_score_threshold` 等）与 `.env.example`、
+     `implementation.md` 表格、HANDOFF §8.3 模板中的对应键；
+   - `tests/regression/test_item_name_confirm_checks.py` 的 `_check_item_name_alignment`
+     与 `MILVUS_CHECKS`（该文件用 `globals().update(vars(...))` 动态取符号，只删源码、
+     不改测试会在运行期抛 NameError），387 → 288 行；
+   - 文件头 docstring 的「4 步」流程与「证据检索用 product_id 过滤」过时表述。
+
+**验证**：`pytest -q` 128 passed / 22 skipped（总数 150，少的一条是删掉的 Milvus 用例）；
+`python -m app.core.regression` 42 通过 / 7 跳过 / 0 失败；`pipeline_config` 导入正常、
+5 个字段已无读取方；`uvx ruff check` 在改动文件上除测试文件 `globals().update` 模式固有的
+F821 误报外无新增问题（顺手删掉 3e212a4 遗留的 `import os`）。
+
 ## 4. 已知陷阱（踩过的坑，务必注意）
 
 
@@ -4989,7 +5026,9 @@ ruff（`uv run ruff` 报 program not found），CI 也只跑 pytest + regression
 | `烫金机` | Brother HAK 180 烫金机 | 0.5787 | 拒识 |
 | `小米15`（库中无） | — | 0.1087 | 拒识 |
 
-阈值常量在 [node_item_name_confirm.py](app/agent/subagents/product_kb/application/nodes/node_item_name_confirm.py) 顶部：`CONFIRM_SCORE_THRESHOLD = 0.85`、`CANDIDATE_SCORE_THRESHOLD = 0.6`。
+**已退役（2026-12-04）**：上表的「产品名向量相似度阈值」对齐层（`CONFIRM_SCORE_THRESHOLD` /
+`CANDIDATE_SCORE_THRESHOLD` 及 `step_4/step_5`）随实体链接改造删除，产品识别现走
+`product_resolver`（别名/型号/部件映射 + BM25）；上表仅作历史数据留存。
 
 > 教程正文写的是 0.95，代码里是 0.85，**两处不一致**，当前采用代码版。
 
@@ -6074,12 +6113,6 @@ RETRY_MAX_DELAY_SEC=5
 MAX_QUESTION_CHARS=2000
 
 # ── 管道调参（app/conf/pipeline_config.py；不配就用代码默认值 = 与原硬编码一致）──
-# 查询侧：产品名对齐
-CONFIRM_SCORE_THRESHOLD=0.85
-CANDIDATE_SCORE_THRESHOLD=0.6
-MAX_CANDIDATE_OPTIONS=3
-MAX_NEAR_OPTIONS=3
-ITEM_SEARCH_LIMIT=5
 # 查询侧：五路召回
 DENSE_TOP_K=10
 SEARCH_EF=64
