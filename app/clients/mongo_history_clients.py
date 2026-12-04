@@ -184,15 +184,15 @@ def save_chat_message(
         role: str,
         text: str,
         rewritten_query: str = "",
-        item_names: List[str] = None,
-        images: List[Dict[str, Any]] = None,
-        products: List[Dict[str, Any]] = None,
-        trace: List[Dict[str, Any]] = None,
-        forms: List[Dict[str, Any]] = None,
+        item_names: Optional[List[str]] = None,
+        images: Optional[List[Dict[str, Any]]] = None,
+        products: Optional[List[Dict[str, Any]]] = None,
+        trace: Optional[List[Dict[str, Any]]] = None,
+        forms: Optional[List[Dict[str, Any]]] = None,
         form_result_for: str = "",
-        message_id: str = None,
-        user_id: str = None,
-        tenant_id: str = None
+        message_id: Optional[str] = None,
+        user_id: Optional[str] = None,
+        tenant_id: Optional[str] = None
 ) -> str:
     """
     写入/更新单条会话记录到MongoDB

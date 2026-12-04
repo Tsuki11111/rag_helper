@@ -56,6 +56,7 @@ from app.agent.subagents.policy_agent.api.tools import search_platform_policy
 from app.agent.tools.report_tools import get_consumption_report
 from app.agent.tools.tone_faq import search_tone_faq
 from app.agent.subagents.product_guide.agent import PRODUCT_GUIDE_SUBAGENT
+from app.agent.subagents.product_guide.domain.models import ProductCard
 from app.agent.subagents.product_guide.infrastructure.card_sink import (
     reset_product_cards,
     set_product_cards,
@@ -510,18 +511,20 @@ def _parse_promotion_payload(payload: str) -> dict:
     for product in raw_products:
         if not isinstance(product, dict) or not str(product.get("productId") or "").strip():
             return {"error": "推广事件商品数据不完整"}
-        cards.append({
-            "productId": str(product.get("productId") or ""),
-            "name": str(product.get("name") or ""),
-            "image": str(product.get("image") or ""),
-            "price": str(product.get("price") or ""),
-            "stock": str(product.get("stock") or ""),
-            "sales": str(product.get("sales") or ""),
-            "rating": str(product.get("rating") or ""),
-            "merchantName": str(product.get("merchantName") or ""),
-            "specText": str(product.get("specText") or ""),
-            "categoryName": str(product.get("categoryName") or ""),
-        })
+        # 用 ProductCard 构造：字段集固定在 dataclass 里，以后加字段这里漏写会当场 TypeError，
+        # 而不是像手拼 dict 那样静默少一个键
+        cards.append(ProductCard(
+            productId=str(product.get("productId") or ""),
+            name=str(product.get("name") or ""),
+            image=str(product.get("image") or ""),
+            price=str(product.get("price") or ""),
+            stock=str(product.get("stock") or ""),
+            sales=str(product.get("sales") or ""),
+            rating=str(product.get("rating") or ""),
+            merchantName=str(product.get("merchantName") or ""),
+            specText=str(product.get("specText") or ""),
+            categoryName=str(product.get("categoryName") or ""),
+        ).to_dict())
     return {"text": text, "cards": cards}
 
 
