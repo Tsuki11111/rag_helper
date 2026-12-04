@@ -125,7 +125,9 @@ class QueryRunRecord(TypedDict, total=False):
     session_id: str
     tenant_id: str                           # 无租户时写空串，不写 None
     question: str
-    outcome: str                             # 取值以 product_kb/domain/outcome.py 的 OUTCOME_* 为准
+    # 顶层结局由主 agent 写：answered / blocked / rejected / paused / error。
+    # OUTCOME_* 里的 no_match / waiting_user 只出现在 sub_outcomes[].outcome。
+    outcome: str
     answer_chars: int
     sub_outcomes: List[Dict[str, Any]]       # 收尾路径已剔除 evidence 正文
     done_list: List[str]
@@ -173,7 +175,7 @@ def save_query_run(record: QueryRunRecord) -> None:
         if unknown:      # 不抛错：记录照常写入，日志提醒把新键补进契约
             logger.warning(
                 f"[运行记录] 未在 QueryRunRecord 声明的字段：{sorted(map(str, unknown))}")
-        # ts 另存一份可读时间，方便直接看库（毫秒时间戳本身不直观）
+        # ts 另存一份可读时间，方便直接看库（epoch 秒时间戳本身不直观）
         doc["datetime"] = datetime.fromtimestamp(doc.get("ts") or time.time()).strftime(
             "%Y-%m-%d %H:%M:%S"
         )
@@ -215,6 +217,10 @@ def list_knowledge_gaps(days: float = 7.0, limit: int = 20) -> List[Dict[str, An
 
     两者都说明**知识库缺这块内容**。同一个问题被反复问到更值得补，所以按问题去重计数、
     次数多的排前面（不是按时间）。
+
+    现状（2026-12-04 复核）：顶层 `outcome` 不写 `no_match`（它属于
+    `sub_outcomes[].outcome`），生产记录里这条 OR 实际只靠 `web_only` 命中；
+    保留该条件只为兼容历史数据。
 
     :return: `[{"question", "count", "last_at", "local", "web", "samples"}...]`
     """

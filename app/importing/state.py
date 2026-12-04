@@ -3,11 +3,15 @@ import copy
 from app.core.logger import logger
 
 class Chunk(TypedDict, total=False):
-    """节点间流转的切片形状（键名与 Milvus payload 一致，不要改名）。
+    """节点间流转的切片形状（用作 Milvus payload 的字段不要改名）。
 
     total=False：不同阶段只填自己负责的字段——切分节点产出切分字段，
     产品名节点补 item_name，向量节点补向量，Milvus 节点补稳定键，
     政策链路另带政策字段。
+
+    注意：这是**节点之间的字段全集**，不等于 Milvus payload。`kb_chunks` 只取
+    12 个字段（`part` 不入库，写入时映射为 `section_index`；`heading_path`、
+    `embedding_text` 与政策字段也不进 kb_chunks，见 `node_import_milvus.step_4`）。
     """
 
     # --- 切分（node_document_split 产出）---
