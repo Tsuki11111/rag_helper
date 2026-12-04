@@ -4,48 +4,52 @@ import pytest
 from app.conf.storage_config import storage_config
 
 
-def _mongo_ok() -> bool:
+def _mongo_problem() -> str:
+    """返回不可用原因；空串表示可用。只取异常类型名，避免把连接串带进输出。"""
     try:
         from pymongo import MongoClient
         MongoClient(storage_config.mongo_url, serverSelectionTimeoutMS=1000).admin.command("ping")
-        return True
-    except Exception:
-        return False
+        return ""
+    except Exception as e:
+        return type(e).__name__
 
 
-def _redis_ok() -> bool:
+def _redis_problem() -> str:
     try:
         from app.clients.redis_clients import is_available
-        return bool(is_available())
-    except Exception:
-        return False
+        return "" if is_available() else "未连接"
+    except Exception as e:
+        return type(e).__name__
 
 
-def _milvus_ok() -> bool:
+def _milvus_problem() -> str:
     try:
         from app.clients.milvus_clients import get_milvus_client
-        return get_milvus_client() is not None
-    except Exception:
-        return False
+        return "" if get_milvus_client() is not None else "客户端为 None"
+    except Exception as e:
+        return type(e).__name__
 
 
 @pytest.fixture(scope="session")
 def mongo_ready():
-    if not _mongo_ok():
-        pytest.skip("MongoDB 不可用")
+    problem = _mongo_problem()
+    if problem:
+        pytest.skip(f"MongoDB 不可用：{problem}")
     return True
 
 
 @pytest.fixture(scope="session")
 def redis_ready():
-    if not _redis_ok():
-        pytest.skip("Redis 不可用")
+    problem = _redis_problem()
+    if problem:
+        pytest.skip(f"Redis 不可用：{problem}")
     return True
 
 
 @pytest.fixture(scope="session")
 def milvus_ready():
-    if not _milvus_ok():
-        pytest.skip("Milvus 不可用")
+    problem = _milvus_problem()
+    if problem:
+        pytest.skip(f"Milvus 不可用：{problem}")
     from app.clients.milvus_clients import get_milvus_client
     return get_milvus_client()

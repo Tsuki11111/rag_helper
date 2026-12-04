@@ -43,7 +43,6 @@ class ImportGraphState(TypedDict):
     # --- 数据库相关 ---
     item_name_embedding: list # item_name 的稠密向量，供 Milvus 产品名称集合使用
     item_name_saved: bool     # item_name 是否已成功写入 Milvus
-    embeddings_content: list # 包含向量数据的列表，准备写入 Milvus
 
     # --- 续跑相关 ---
     # 这两个由服务在上传时写进来，**必须在这里声明**，否则会被 LangGraph 静默丢弃（HANDOFF §4.4）。
@@ -76,7 +75,6 @@ graph_default_state: ImportGraphState = {
     "item_name": "",
     "item_name_embedding": [],
     "item_name_saved": False,
-    "embeddings_content": [],
     "file_hash": "",
     "tenant_id": ""
 }

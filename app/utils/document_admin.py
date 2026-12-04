@@ -408,9 +408,9 @@ def _revoke_minio(file_title: str) -> Dict[str, Any]:
 
 def revoke_document(file_title: str) -> Dict[str, Any]:
     """
-    撤回一份已导入文档：删除它在 Milvus、SQLite、output、MinIO 的全部痕迹
+    撤回一份已导入文档：删除它在 Milvus、Neo4j、MongoDB 去重记录、本地产物、MinIO 的全部痕迹
 
-    四处独立执行，任一处失败不影响其余部分，最后汇总报告。
+    五处独立执行，任一处失败不影响其余部分，最后汇总报告。
     :param file_title: 文档名（去扩展名）
     :return: 各处删除结果汇总
     """

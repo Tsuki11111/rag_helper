@@ -11,7 +11,6 @@
 设计沿用 app/clients/mongo_history_clients.py 的模式：工具类 + 全局单例 + 懒加载。
 集合名 imported_documents，file_hash 建唯一索引，天然保证同一文件只有一条记录。
 """
-import logging
 import os
 import sys
 from datetime import datetime
@@ -62,9 +61,9 @@ class DocumentDedupTool:
             # 撤回时按 file_title 查（document_admin 用）
             self.collection.create_index([("file_title", 1)])
 
-            logging.info(f"Successfully connected to MongoDB: {self.db_name}.{COLLECTION_NAME}")
+            logger.info(f"Successfully connected to MongoDB: {self.db_name}.{COLLECTION_NAME}")
         except Exception as e:
-            logging.error(f"Failed to connect to MongoDB for dedup: {e}")
+            logger.error(f"Failed to connect to MongoDB for dedup: {e}")
             raise
 
 

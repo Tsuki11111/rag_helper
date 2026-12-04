@@ -1,8 +1,8 @@
 from app.conf.storage_config import storage_config
 # 导入系统模块：用于读取环境变量
 import os
-# 导入日志模块：用于记录程序运行日志（成功/失败/错误信息）
-import logging
+# 统一走项目 loguru：带 trace_id 与文件/JSONL sink；标准库 logging 在本项目会被静默丢弃
+from app.core.logger import logger
 # 导入类型注解模块：用于函数参数/返回值的类型提示，提升代码可读性和规范性
 from typing import List, Dict, Any, Optional
 # 导入时间模块：用于生成时间戳，记录对话的创建时间
@@ -66,10 +66,10 @@ class HistoryMongoTool:
             self.chat_session.create_index([("user_id", 1), ("last_active_at", -1)])
 
             # 记录成功日志，确认数据库连接和初始化完成
-            logging.info(f"Successfully connected to MongoDB: {self.db_name}")
+            logger.info(f"Successfully connected to MongoDB: {self.db_name}")
         except Exception as e:
             # 捕获所有初始化异常，记录详细错误日志
-            logging.error(f"Failed to connect to MongoDB: {e}")
+            logger.error(f"Failed to connect to MongoDB: {e}")
             # 重新抛出异常，让调用方感知初始化失败，避免使用未初始化的实例
             raise
 
@@ -169,12 +169,12 @@ def clear_history(session_id: str) -> int:
         # 执行批量删除操作：删除所有session_id匹配的文档
         result = mongo_tool.chat_message.delete_many({"session_id": session_id})
         # 记录删除成功日志，包含删除数量和会话ID，便于问题排查
-        logging.info(f"Deleted {result.deleted_count} messages for session {session_id}")
+        logger.info(f"Deleted {result.deleted_count} messages for session {session_id}")
         # 返回实际删除的数量（delete_many的返回对象包含deleted_count属性）
         return result.deleted_count
     except Exception as e:
         # 捕获删除异常，记录错误日志，包含会话ID
-        logging.error(f"Error clearing history for session {session_id}: {e}")
+        logger.error(f"Error clearing history for session {session_id}: {e}")
         # 异常时返回0，标识删除失败
         return 0
 
@@ -282,12 +282,12 @@ def update_message_item_names(ids: List[str], item_names: List[str]) -> int:
             {"$set": {"item_names": item_names}}  # 更新操作：设置新的产品名称列表
         )
         # 记录更新成功日志，包含更新数量和新的产品名称
-        logging.info(f"Updated {result.modified_count} records to item_names: {item_names}")
+        logger.info(f"Updated {result.modified_count} records to item_names: {item_names}")
         # 返回实际更新的数量（modified_count：真正被修改的文档数，区别于matched_count）
         return result.modified_count
     except Exception as e:
         # 捕获批量更新异常，记录错误日志
-        logging.error(f"Error updating history item_names: {e}")
+        logger.error(f"Error updating history item_names: {e}")
         # 异常时返回0，标识更新失败
         return 0
 
@@ -334,7 +334,7 @@ def get_recent_messages(session_id: str, limit: int = 10, user_id: str = None) -
         return messages
     except Exception as e:
         # 捕获查询异常，记录错误日志
-        logging.error(f"Error getting recent messages: {e}")
+        logger.error(f"Error getting recent messages: {e}")
         # 异常时返回空列表，避免上层处理None报错
         return []
 
@@ -391,5 +391,5 @@ def list_sessions(limit: int = 50, user_id: str = None) -> List[Dict[str, Any]]:
         return items
     except Exception as e:
         # 与 get_recent_messages 一致：查询失败返回空列表，让上层照常渲染空状态
-        logging.error("Error listing sessions: %s", e)
+        logger.error(f"Error listing sessions: {e}")
         return []

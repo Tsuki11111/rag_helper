@@ -787,6 +787,10 @@ token 照样计费，所以**暂停轮账面偏低**。取消标志是进程级�
 
 ### 3.10 图检查点 checkpointer（已完成 ✅，2026-10-04 · 只接查询图）
 
+> **现状（2026-12-04）**：查询图已无状态化，带 checkpointer 的 `get_query_app()` 已删除，
+> 只保留不接 saver 的 `get_subagent_app()`；检查点现在只服务导入图与评测。
+> 下面是当时接入查询图的过程记录，用来解释「为什么曾经这么做」，不是当前实现。
+
 代码：[mongo_checkpoint_clients.py](app/clients/mongo_checkpoint_clients.py)（`get_checkpointer` /
 `graph_config` / `note_checkpointer_failure`）+ `main_graph.get_query_app()`。
 依赖：`uv add langgraph-checkpoint-mongodb`（0.5.0，带进 langchain-mongodb / lark / pymongo-search-utils）。
@@ -4892,6 +4896,61 @@ HTTP 非流式 `/query` 返回字段完整。HTTP 会话没有工具票据，语
 **注意**：`.claude/settings.local.json` 里仍有一条引用 `admin-key.txt` 的本地权限规则；
 该文件属于 Claude 自身配置，自动修改被权限策略拒绝，规则现在只是失效文本，可用
 `/permissions` 手动删除。
+
+### 3.127 清掉两个遗留 TODO（2026-12-04）
+
+**背景**：代码里只剩 2 个 `TODO`，都指向「写了没结」的地方：
+
+- `main_agent.py` 的 CLI 灰字渲染用了 `_DIM` / `_RESET`，但两个名字从未定义 ——
+  PyCharm 报未解析引用，真跑 `__main__` 自测会 `NameError`；
+- `product_kb/application/graph.py` 注释要求「舍弃带 checkpointer 的自测 RAG 图，只
+  sub_agent 使用」，但 `get_query_app()` 和被它服务的 `node_answer_output` 自测还在。
+
+**改动**：
+
+- `main_agent.py`：补 `_DIM = "\033[2m"` / `_RESET = "\033[0m"`
+  （Windows Terminal 与 Git Bash 都支持 ANSI）；
+- `graph.py`：删除 `get_query_app()`、`_query_app` / `_query_app_kind` 及
+  `get_checkpointer` / `graph_config` import，只保留不接 saver 的 `get_subagent_app()`；
+- `node_answer_output.py` 自测改用 `get_subagent_app().invoke(st)`，不再需要 `thread_id`；
+- `mongo_checkpoint_clients.py` docstring 与 HANDOFF §3.10 同步：查询图已无状态化，
+  检查点只服务导入图与评测。
+
+**验证**：`pytest -q` 128 passed / 23 skipped；导入 `graph` 确认 `get_query_app` 已不存在、
+`get_subagent_app()` 能编译；`_dim("灰字测试")` 输出带 ANSI 转义。
+
+**顺带发现（未改）**：`uvx ruff check --select F` 在改动文件上报 10 个 F401
+（main_agent 8 个、graph.py 1 个 `usage_context`、mongo_checkpoint_clients 1 个 `os`），
+都是**改动前就存在**的未使用 import；项目 `pyproject.toml` 虽选了 `F`，但环境里没装
+ruff（`uv run ruff` 报 program not found），CI 也只跑 pytest + regression，所以一直没暴露。
+
+### 3.128 可读性审查第一批（2026-12-04）
+
+完整清单见 [docs/readability-review.md](docs/readability-review.md)（29 条现在、42 条以后、1 条不建议）。
+本批只做「低成本、低风险、且带正确性收益」的 8 项：
+
+1. `mongo_history_clients.py`：`logger` 从未导入 → except 分支抛 `NameError`；已统一为
+   `app.core.logger.logger`（8 处 → loguru），第 394 行 `%s` 改 f-string。
+   `mongo_dedup_clients.py` 的 2 处 stdlib logging 一并替换。
+2. `policy_service.py`：宽泛 except 补异常类型、query 与 `exc_info=True`，
+   不再把编程错误伪装成 Milvus 抖动。
+3. `node_rerank.py`：删除 import 期 `pipeline_config.web_max_slots = 2`；
+   验证 `WEB_MAX_SLOTS=5` 时读到 5、默认仍是 2，`.env` 真正生效。
+4. `judge.py`：`_judge_once` 接收 `evidence_count`，同一条模型输出只解析一次；
+   删掉 `json.dumps → parse_judge_output` 的二次解析与死赋值。
+5. `sse_utils.py`：15 处 `print` 换 loguru，catch-all 用 `logger.exception`；
+   gRPC 模式「没有 SSE 队列」是常态，用 debug 而非 warning。
+6. `domain/outcome.py`：`FALLBACK_ANSWER` 搬回 domain，节点改为 application → domain；
+   同时清掉 `product_kb/__init__.py` 的包级重导出，`domain.outcome` 导入 6.5s → 0.44s。
+7. `tests`：`test_item_name_confirm_checks.py` 增加 `_assert_passed(fn)`，
+   `__SKIP__` 在 pytest 边界翻译成 skip；`conftest.py` 的跳过原因带上异常类型。
+8. `document_admin.py` / `importing/api.py` / `importing/state.py`：SQLite → MongoDB、
+   四处 → 五处；删 `embeddings_content` 死字段与 `state.get("file_name")` 死兜底；
+   `implementation.md` 的导入数据流与 state 链接同步修正。
+
+**验证**：`pytest -q` 128 passed / 23 skipped（总数 151 不变）；`policy._check_policy_format` 返回 `[]`；
+`get_session_owner` 在 Mongo 抛错时返回空串且正常记日志；`WEB_MAX_SLOTS=5 → 5`、默认 `2`；
+`domain.outcome` 导入 0.44s。
 
 ## 4. 已知陷阱（踩过的坑，务必注意）
 

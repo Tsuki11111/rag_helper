@@ -499,7 +499,8 @@ def aggregate(results: Iterable[dict]) -> dict:
 # ---------------------------
 # 执行：judge 调用与单条回放
 # ---------------------------
-def _judge_once(messages, session_id: str, json_mode: bool) -> Tuple[dict, dict]:
+def _judge_once(messages, session_id: str, json_mode: bool,
+                evidence_count: int = 0) -> Tuple[dict, dict]:
     from app.core.usage_tracker import usage_context
     from app.lm.lm_utils import get_llm_client
 
@@ -513,7 +514,8 @@ def _judge_once(messages, session_id: str, json_mode: bool) -> Tuple[dict, dict]
         raw = getattr(response, "content", response)
         if isinstance(raw, list):
             raw = "".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in raw)
-        parsed = parse_judge_output(str(raw), evidence_count=0)
+        # 直接按真实证据数解析一次；调用方不再把结果 json.dumps 后二次解析
+        parsed = parse_judge_output(str(raw), evidence_count=evidence_count)
         return parsed, acc.summary()
 
 
@@ -533,19 +535,10 @@ def judge_answer(question: str, evidence: List[dict], answer: str,
     ]
     for json_mode, msgs in attempts:
         try:
-            parsed, usage = _judge_once(msgs, session_id, json_mode)
-            parsed["evidence_count"] = len(evidence or [])
-            # 重新按实际证据数校正越界编号
-            parsed = parse_judge_output(
-                json.dumps({
-                    "claims": parsed.get("claims") or [],
-                    "answer_relevance": parsed.get("answer_relevance"),
-                    "is_refusal": parsed.get("is_refusal"),
-                    "score": parsed.get("model_score"),
-                    "notes": parsed.get("notes"),
-                }, ensure_ascii=False),
-                evidence_count=len(evidence or []),
-            )
+            # evidence_count 传进解析器：越界证据编号在这里一次校正，
+            # 不再「先解析、json.dumps、再解析一遍」（第二次会丢掉第一遍的 warnings）
+            parsed, usage = _judge_once(
+                msgs, session_id, json_mode, evidence_count=len(evidence or []))
             return parsed, usage
         except Exception as exc:  # noqa: BLE001 —— 依次降级，最后汇总
             errors.append(f"json_mode={json_mode}: {type(exc).__name__}: {exc}")

@@ -1,8 +1,9 @@
 """
 LangGraph 检查点存储器（MongoDB）
 
-给查询图接上 checkpointer，让图能把中间状态存下来 —— 这是「图因缺信息**主动中断**、
-等用户回答后从断点继续」的前置能力（`interrupt()` 离了 checkpointer 根本不生效）。
+给需要「中断 / 续跑」的图（导入图、评测）接上 checkpointer，让图能把中间状态存下来 ——
+这是「图因缺信息**主动中断**、等用户回答后从断点继续」的前置能力（`interrupt()` 离了 checkpointer 根本不生效）。
+查询图 2026-10-11 起已无状态化，只保留不接 saver 的 subagent 编译版。
 
 选 MongoDB 而不是本地文件：项目本来就有 mongo 容器与 `MONGO_DB_NAME`，不新增服务；
 `MongoDBSaver` 还自带 TTL，省得自己写清理。
@@ -10,7 +11,7 @@ LangGraph 检查点存储器（MongoDB）
 **为什么要降级**：checkpointer 在**关键路径**上（每个节点写完就写一次检查点），
 一次问答要写 8 次左右。所以连接失败必须快失败 + 熔断，期间退回内存 saver，
 保证服务照常能问答。代价是那段时间没有持久化：中断/续跑不可用，进程重启即丢。
-Mongo 恢复后下一次运行会自动换回真 saver（`main_graph.get_query_app` 按 kind 决定要不要重编译）。
+Mongo 恢复后下一次运行会自动换回真 saver（`get_checkpointer` 自己按 kind 缓存与重建）。
 
 **已知覆盖不到的情况**：只在「建 saver 时」判断可用性。若 Mongo 是**跑到一半挂的**，
 那一次问答会直接失败（检查点写不进去），由 `note_checkpointer_failure()` 让下一次运行

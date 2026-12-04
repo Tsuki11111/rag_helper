@@ -35,6 +35,7 @@ from app.core.usage_tracker import usage_context
 from app.lm.lm_utils import get_llm_client
 from app.clients.milvus_clients import get_milvus_client
 from app.conf.milvus_config import milvus_config
+from app.agent.subagents.product_kb.domain.outcome import FALLBACK_ANSWER
 from app.agent.subagents.product_kb.domain.state import QueryGraphState
 from app.utils.sse_utils import push_to_session, SSEEvent
 from app.utils.image_filter_utils import is_meaningless_step_marker
@@ -72,9 +73,8 @@ CITE_NUM_RE = re.compile(r"(?<![试意企])图\s*(\d+)|第\s*(\d+)\s*张图")
 MARKDOWN_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\(([^)\n]+)\)")
 # node_md_img 生成图片描述失败时会写入的占位 alt，这种要退回用章节标题当图注
 IMAGE_ALT_PLACEHOLDER = "图片"
-# 一片都没检索到时的兜底答复（此时调 LLM 只会让它凭空编）
-
-FALLBACK_ANSWER = "抱歉，没有检索到与该问题相关的内容。可以换个说法，或确认一下产品型号。"
+# FALLBACK_ANSWER（一片都没检索到时的兜底答复）定义在 domain/outcome.py：
+# 领域层的结局判定也要用它，放这里会让 domain 反向 import application。
 
 # 生成策略按问题类型路由：步骤类最容易补前置条件/排错分支，事实类最容易套同系列参数，
 # 描述类最容易补外观/场景。先做确定性分类，不改写问题；规则按「步骤 > 描述 > 事实」顺序判。
@@ -770,8 +770,7 @@ if __name__ == '__main__':
 
     前置：Milvus / Neo4j / MongoDB 均在运行
     """
-    from app.clients.mongo_checkpoint_clients import graph_config
-    from app.agent.subagents.product_kb.application.graph import get_query_app
+    from app.agent.subagents.product_kb.application.graph import get_subagent_app
     from app.agent.subagents.product_kb.domain.state import create_query_default_state
     from app.utils.task_utils import clear_task
 
@@ -788,9 +787,10 @@ if __name__ == '__main__':
             session_id=session_id, original_query=question, is_stream=False,
         )
         try:
-            # 命令行跑图也包一层：日志能按 trace 串起来、账目能归到这一次运行
+            # 命令行跑图也包一层：日志能按 trace 串起来、账目能归到这一次运行。
+            # 用无 checkpointer 的 subagent 版：查询图无状态，不需要 thread_id。
             with usage_context(session_id=session_id) as acc:
-                result = get_query_app().invoke(st, graph_config(f"selftest_{session_id}"))
+                result = get_subagent_app().invoke(st)
             logger.info(f"[测试] 本次记账：{acc.text()}")
             answer = (result.get("answer") or "").strip()
             docs = result.get("reranked_docs") or []

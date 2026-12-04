@@ -210,8 +210,8 @@ node_entry
 | `node_md_img` | Markdown | `_new.md`（MinIO URL） | 图片上传 + 视觉描述 + 引用替换 |
 | `node_document_split` | Markdown | `chunks` / `split_path` | 标题切分 + 递归二次切 + 短段合并 |
 | `node_item_name_recognition` | `chunks` | `item_name` / `item_name_embedding` | LLM 识别 + 写 `kb_item_names` |
-| `node_dashscope_embedding` | `chunks` | `embeddings_content` | 16 条/批生成 dense + sparse 向量 |
-| `node_import_milvus` | `embeddings_content` | `kb_chunks` + `chunk_id` 回填 | 先收集旧 `chunk_key`，按主键 upsert 新切片，成功后再删陈旧 key（不再先删后插） |
+| `node_dashscope_embedding` | `chunks` | `chunks`（附 dense/sparse 向量） | 16 条/批生成 dense + sparse 向量 |
+| `node_import_milvus` | `chunks` | `kb_chunks` + `chunk_id` 回填 | 先收集旧 `chunk_key`，按主键 upsert 新切片，成功后再删陈旧 key（不再先删后插） |
 | `node_import_kg` | `chunks` + `chunk_id` | Neo4j 图 | 实体/关系抽取 + `MERGE` |
 
 两个容易问「为什么」的顺序：
@@ -226,7 +226,7 @@ node_entry
 
 ### 3.2 状态
 
-`ImportGraphState`（[state.py](app/importing/agent/state.py)）分四组：
+`ImportGraphState`（[state.py](app/importing/state.py)）分四组：
 
 | 组 | 字段 | 说明 |
 |---|---|---|

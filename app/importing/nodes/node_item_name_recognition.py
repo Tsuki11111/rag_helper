@@ -60,8 +60,8 @@ def step_1_get_inputs(state: ImportGraphState) -> Tuple[str, List[Dict]]:
     :return: (文件标题, 切片列表)；切片非法时返回空列表
     """
     function_name = sys._getframe().f_code.co_name
-    # 多层兜底获取文件标题：优先file_title → 其次file_name → 空字符串
-    file_title = state.get("file_title", "") or state.get("file_name", "")
+    # 取文件标题：本仓库只有 file_title 这个键（file_name 从未被写入，兜底永远取不到）
+    file_title = state.get("file_title", "")
     # 获取文本切片列表：空值时返回空列表，避免后续遍历报错
     chunks = state.get("chunks") or []
 
@@ -72,7 +72,7 @@ def step_1_get_inputs(state: ImportGraphState) -> Tuple[str, List[Dict]]:
             logger.warning(f"[{NODE_NAME}] [{function_name}] state中无有效file_title，已从第一个切片中提取兜底标题")
 
     if not file_title:
-        logger.warning(f"[{NODE_NAME}] [{function_name}] state中缺少file_title和file_name，后续大模型识别可能精度下降")
+        logger.warning(f"[{NODE_NAME}] [{function_name}] state中缺少file_title，后续大模型识别可能精度下降")
 
     # 数据类型校验：确保chunks为有效非空列表
     if not isinstance(chunks, list) or not chunks:

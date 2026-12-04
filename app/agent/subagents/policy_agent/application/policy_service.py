@@ -20,7 +20,12 @@ class PolicyService:
         try:
             hits = self._repository.search(q, top_k)
         except Exception as exc:
-            logger.warning(f"[policy_kb] 检索失败，降级：{exc}")
+            # Milvus/embedding 异常种类多，政策问答允许降级；
+            # 但堆栈、异常类型和 query 必须留下，否则编程错误会伪装成服务抖动
+            logger.warning(
+                f"[policy_kb] 检索失败，降级：{type(exc).__name__}: {exc}，query={q!r}",
+                exc_info=True,
+            )
             return _DEGRADED
         if not hits:
             logger.info("[policy_kb] 无高相似政策条款，返回降级提示")

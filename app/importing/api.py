@@ -553,7 +553,7 @@ async def list_imported_documents():
     """
     列出已导入的文档（以 Milvus 为准聚合，历史文档也能列出）
 
-    注意：不能只读 SQLite 去重记录，因为命令行导入的文档没有记录。
+    注意：不能只读 MongoDB 去重记录，因为命令行导入的文档没有记录。
     """
     from app.utils.document_admin import list_imported_documents as aggregate_documents
     documents = aggregate_documents()
@@ -601,7 +601,7 @@ async def get_document_graph(file_title: str):
 @app.delete("/documents/{file_title}", summary="撤回已导入文档", dependencies=[Depends(require_admin)])
 async def revoke_document_api(file_title: str, confirm: bool = False):
     """
-    撤回一份已导入文档：删除 Milvus 切片与产品名、SQLite 去重记录、本地产物、MinIO 对象
+    撤回一份已导入文档：删除 Milvus 切片与产品名、MongoDB 去重记录、本地产物、MinIO 对象
 
     删除不可逆。默认 confirm=false，只返回将被删除的内容清单供前端二次确认；
     显式传 confirm=true 才真正执行。

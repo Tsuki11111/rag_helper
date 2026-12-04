@@ -237,6 +237,7 @@ def _rag_task(payload: dict) -> dict:
             usage_mark = parent_acc.mark()
             token = bind_context(node="rag_subagent")
             try:
+                # 进入检索链路并得到检索链路最终的模型回复
                 final = get_subagent_app().invoke(state_in)
                 stage_ms = stage_timing.snapshot(sid)
             finally:
@@ -457,7 +458,7 @@ _CAPTURE_EVIDENCE: ContextVar = ContextVar("capture_evidence", default=False)
 
 _agent_cache = None
 
-
+# main_agent构建缓存
 def _get_agent():
     """主 agent 惰性构建 + 进程内复用（编译不便宜，服务场景别每轮重建）"""
     global _agent_cache
@@ -996,6 +997,11 @@ def run_main_agent(session_id: str, message: str, on_event=None,
 
     # ② 普通问答
     return _run_conversation(ctx)
+
+# CLI 自测渲染用的 ANSI 暗色：Windows Terminal 与 Git Bash 都支持。
+# 之前这两个名字忘了定义，PyCharm 报「未解析的引用」，一跑自测就 NameError。
+_DIM = "\033[2m"
+_RESET = "\033[0m"
 
 
 def _dim(text: str) -> None:

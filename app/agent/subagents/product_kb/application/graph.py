@@ -3,7 +3,6 @@ import time
 from langgraph.constants import END
 from langgraph.graph import StateGraph
 
-from app.clients.mongo_checkpoint_clients import get_checkpointer, graph_config
 from app.core import stage_timing
 from app.core.logger import logger
 from app.core.usage_tracker import add_tracked_node, usage_context
@@ -154,28 +153,8 @@ builder.add_conditional_edges(
 builder.add_edge("node_answer_output", END)
 
 # 编译生成可执行的 Runnable 应用。
-# **惰性编译**：checkpointer 是编译时绑定的，而 Mongo 不可用时我们会降级成内存 saver，
-# 等它恢复了得换回真 saver —— 所以按 kind 判断要不要重新编译（重编译很便宜）。
-_query_app = None
-_query_app_kind = None
-
-
-def get_query_app():
-    """
-    取编译好的查询图（惰性，带检查点存储）
-
-    接上检查点后，**每次 `invoke` 都必须带 `thread_id`**（用 `graph_config(thread_id)`），
-    否则 LangGraph 直接报错。本项目一轮问答一个 thread，用现成的 `run_id` 即可。
-    """
-    global _query_app, _query_app_kind
-    saver, kind = get_checkpointer()
-    if _query_app is None or kind != _query_app_kind:
-        _query_app = builder.compile(checkpointer=saver)
-        _query_app_kind = kind
-        logger.info(f"[main_graph] 查询图已编译，检查点存储={kind}")
-    return _query_app
-
-
+# 只保留「作为 subagent 用」的编译版：查询图 2026-10-11 已无状态化，不需要检查点。
+# 带 checkpointer 的旧版本 get_query_app() 已删除（2026-12-04），避免两套入口并存。
 _subagent_app = None
 
 

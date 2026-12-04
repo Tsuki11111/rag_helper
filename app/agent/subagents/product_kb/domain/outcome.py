@@ -6,7 +6,6 @@ RAG 子图的「结果解读」：结局口径 + 候选兜底文案
 （`_rag_task`）要用它们算子图结局、拼候选文案 —— 留在服务层会造成
 main_agent ↔ query_service 的循环依赖。
 """
-from app.agent.subagents.product_kb.application.nodes.node_answer_output import FALLBACK_ANSWER
 from app.core.error_policy import CONTENT_REJECTED_ANSWER
 from app.core.input_guard import INPUT_GUARD_ANSWER
 
@@ -25,6 +24,11 @@ OUTCOME_ERROR = "error"
 # 产品目录/向量库依赖不可用时给用户的固定答复。
 # 与 no_match 分开：服务不可用不是「知识库没有这条」，不能记成知识缺口。
 SERVICE_UNAVAILABLE_ANSWER = "产品资料服务暂时不可用，这次没能完成检索。请稍后再试。"
+
+# 一片都没检索到时的兜底答复（此时调 LLM 只会让它凭空编）。
+# 放 domain 是 2026-12-04 的分层修正：原先从 application/nodes 反向 import，
+# 导入本模块会连带加载提示词与 Milvus/LLM 客户端（约 11 秒），且堵死节点回头 import。
+FALLBACK_ANSWER = "抱歉，没有检索到与该问题相关的内容。可以换个说法，或确认一下产品型号。"
 
 # 模型没有走预设 sentinel、而是用自然语言礼貌拒答时的识别标记。
 # 只放明确的「拒绝回答」措辞，不放泛化的「抱歉/没有找到」——后者属于 no_match。

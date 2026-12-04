@@ -62,7 +62,9 @@ RETRIEVAL_CACHE_PREFIX = "rag:retrieval:v1"
 # 翻不过差距大的那些（最大 2.87×）。而这里要的是**无条件优先**，
 # 所以做成**分区选择**：本地与联网各自截断、再拼，联网永远压在本地后面，
 # **不可能把本地挤出榜**。
-pipeline_config.web_max_slots = 2
+#
+# 数值由 pipeline_config 从 .env 读取（WEB_MAX_SLOTS，默认 2）。
+# 不要在这个模块 import 时改写 pipeline_config：那会让 .env 静默失效（2026-12-04 删除）。
 
 
 def step_1_merge_docs(state: QueryGraphState) -> list:
