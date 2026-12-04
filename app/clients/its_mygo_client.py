@@ -13,6 +13,7 @@
 `error` 是 `ToolError`（`str` 子类，带 `.kind`），调用方按分类处理，不再匹配中文文案。
 """
 import time
+from typing import Any
 
 import httpx
 
@@ -42,8 +43,19 @@ def _transient_message(read_only: bool) -> str:
     return "平台服务暂时不可用，这次操作没有提交成功，请稍后再试。"
 
 
+def _retry_pause(attempt: int, attempts: int) -> bool:
+    """还有剩余次数就退避并让调用方 continue；用尽返回 False，由调用方给 transient 错误。
+
+    三处暂时性故障分支（超时 / HTTP 5xx / body code 5xx）共用这一份收尾逻辑。
+    """
+    if attempt < attempts:
+        time.sleep(RETRY_BACKOFF_SEC * attempt)
+        return True
+    return False
+
+
 def call(path: str, payload: dict | None = None, method: str = "POST",
-         read_only: bool = False, params: dict | None = None) -> tuple:
+         read_only: bool = False, params: dict | None = None) -> tuple[Any, str]:
     """调用 Java 内部接口，返回 `(data, error)`。
 
     :param path: Java 内部接口路径
@@ -73,8 +85,7 @@ def call(path: str, payload: dict | None = None, method: str = "POST",
         except (httpx.TimeoutException, httpx.TransportError) as e:
             logger.warning(f"[its_mygo_client] {path} 暂时性故障（{type(e).__name__}），"
                            f"第 {attempt}/{attempts} 次")
-            if attempt < attempts:
-                time.sleep(RETRY_BACKOFF_SEC * attempt)
+            if _retry_pause(attempt, attempts):
                 continue
             return None, ToolError("transient", last_message)
         except Exception as e:
@@ -89,8 +100,7 @@ def call(path: str, payload: dict | None = None, method: str = "POST",
         if resp.status_code in TRANSIENT_STATUS:
             logger.warning(f"[its_mygo_client] {path} 返回 {resp.status_code}，"
                            f"第 {attempt}/{attempts} 次")
-            if attempt < attempts:
-                time.sleep(RETRY_BACKOFF_SEC * attempt)
+            if _retry_pause(attempt, attempts):
                 continue
             return None, ToolError("transient", last_message)
         try:
@@ -115,8 +125,7 @@ def call(path: str, payload: dict | None = None, method: str = "POST",
             if code in TRANSIENT_BODY_CODES:
                 logger.warning(f"[its_mygo_client] {path} body code={code}，"
                                f"第 {attempt}/{attempts} 次")
-                if attempt < attempts:
-                    time.sleep(RETRY_BACKOFF_SEC * attempt)
+                if _retry_pause(attempt, attempts):
                     continue
                 return None, ToolError("transient", last_message)
             message = body.get("message") if isinstance(body, dict) else ""
@@ -241,6 +250,21 @@ def _check_tool_failure_policy() -> list:
             problems.append(f"编程错误不应重试：实为 {state['n']} 次")
         if "内部错误" not in (err or "") or "暂时不可用" in (err or ""):
             problems.append(f"编程错误被误判为平台故障：{err!r}")
+
+        # ⑦ HTTP 200 但 body code=503（网关/限流）：只读同样重试，用尽后报暂时不可用
+        state["n"] = 0
+
+        def _body_503(*a, **k):
+            state["n"] += 1
+            return _Resp(body={"code": 503, "message": "busy"})
+
+        httpx.post = _body_503
+        data, err = call("/internal/agent/orders/query", {}, read_only=True)
+        if state["n"] != expected_read_calls:
+            problems.append(
+                f"body code 503 应重试 {expected_read_calls} 次，实为 {state['n']} 次")
+        if "暂时不可用" not in (err or ""):
+            problems.append(f"body code 503 提示不清晰：{err!r}")
     finally:
         httpx.post, httpx.get = real_post, real_get
         time.sleep = real_sleep
