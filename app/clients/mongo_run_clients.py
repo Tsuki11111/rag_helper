@@ -1,18 +1,18 @@
 """
 查询运行记录（MongoDB 集合 `query_runs`）
 
-每次 `run_query_graph` 收尾时写一条 —— **一轮问答的结局**：结局分类、耗时、成本、
-来源构成（本地/联网各几条）、进度与降级清单。这是**评测轨道的输入**
-（README「评估路线」的 P0）：判据全在这条记录里，不必再去解析日志文本。
+每次 `run_main_agent` 的对客分支（输入护栏 / 敏感主题 / 表单回传 / 问答收尾）
+写一条 —— **一轮问答的结局**：结局分类、耗时、成本、来源构成（本地/联网各几条）、
+进度与降级清单。这是**评测轨道的输入**（README「评估路线」的 P0）：判据全在这条
+记录里，不必再去解析日志文本。
 
 与账本（`llm_usage`）分工不同、粒度不同，别混：
 - `llm_usage` 记**每一次模型调用**（一次问答十来条），回答「钱花在哪」
-- 本集合记**一轮问答的结局**（一次一条，确认中断那轮两条），回答「这一轮好不好」
+- 本集合记**一轮问答的结局**（一次一条），回答「这一轮好不好」
 两者共用 `trace_id`，可以互相 join。
 
-确认中断那一轮会落**两条**：首段 `segment=start`（结局 `waiting_user`）+
-恢复段 `segment=resume`（最终结局）。与账本「一段一条汇总」的做法一致 ——
-单独插入没有读-改-写，恢复失败时也不会把首段记录弄丢。
+`segment` 目前恒为 `start`：无状态化（2026-10-12，M4-T3）后不再有恢复段，
+一轮问答只落**一条**；该键保留只用于兼容历史数据。
 
 用法：
     .venv/Scripts/python.exe -m app.clients.mongo_run_clients        # 最近 1 天
@@ -23,7 +23,7 @@ import sys
 import time
 from collections import defaultdict
 from datetime import datetime, timedelta
-from typing import Any, Dict, List
+from typing import Any, Dict, List, TypedDict
 
 from pymongo import DESCENDING, MongoClient
 
@@ -46,7 +46,8 @@ _run_tool = None
 # 熔断截止时间戳（单调递增的 time.time()）。0 表示没在熔断
 _unavailable_until = 0.0
 
-# 结局的中文名，只用于报表显示。**判定与取值以 query_service 的 OUTCOME_* 为准**
+# 结局的中文名，只用于报表显示。**判定与取值以 product_kb/domain/outcome.py 的
+# OUTCOME_* 为准**（M4-T3 无状态化时从 query_service 搬去）
 OUTCOME_CN = {
     "answered": "已回答",
     "no_match": "无参考内容",
@@ -111,7 +112,55 @@ def get_query_run_tool() -> QueryRunTool:
     return _run_tool
 
 
-def save_query_run(record: Dict[str, Any]) -> None:
+class QueryRunRecord(TypedDict, total=False):
+    """`query_runs` 一条记录的字段契约。
+
+    `total=False`：四条写入路径各写自己的子集，读取侧一律 `.get`，
+    历史记录缺新字段属正常；新增字段先补进这里，再改调用点。
+    """
+
+    # ── 四条写入路径共有（护栏拒答 / 敏感拒答 / 表单回传 / 问答收尾）──
+    trace_id: str
+    segment: str                             # 恒为 "start"；无状态化后不再有 resume 段
+    session_id: str
+    tenant_id: str                           # 无租户时写空串，不写 None
+    question: str
+    outcome: str                             # 取值以 product_kb/domain/outcome.py 的 OUTCOME_* 为准
+    answer_chars: int
+    sub_outcomes: List[Dict[str, Any]]       # 收尾路径已剔除 evidence 正文
+    done_list: List[str]
+    degraded_list: List[str]
+    ts: float                                # 写入时刻（epoch 秒）
+
+    # ── 只有表单回传 `_run_form_branch` 写 ──
+    form_result: Dict[str, str]              # {"form_id": ..., "kind": ...}
+
+    # ── 只有问答收尾 `_finalize_turn` 写 ──
+    rewritten_query: str
+    item_names: List[str]
+    enable_web_search: bool
+    is_stream: bool
+    error: str
+    images_count: int
+    products_count: int
+    web_only: bool
+    topk_total: int
+    topk_local: int
+    topk_web: int
+    topk_chunk_ids: List[str]                # 生产路径统一 str(cid)，便于与 gold 做集合比对
+    grounding: Dict[str, Any]                # ground_reply 返回的 metadata
+    usage: Dict[str, Any]                    # acc.summary()：calls / cost / elapsed_ms / by_node
+
+    # ── 读写两侧自动补，调用方不用传 ──
+    datetime: str                            # save_query_run 按 ts 补的可读时间
+    _id: str                                 # list_query_runs 把 ObjectId 转成字符串
+
+
+# 契约白名单：save_query_run 只认得上面声明过的键
+_QUERY_RUN_FIELDS = frozenset(QueryRunRecord.__annotations__)
+
+
+def save_query_run(record: QueryRunRecord) -> None:
     """
     写一条运行记录
 
@@ -120,6 +169,10 @@ def save_query_run(record: Dict[str, Any]) -> None:
     """
     try:
         doc = dict(record)
+        unknown = set(doc) - _QUERY_RUN_FIELDS
+        if unknown:      # 不抛错：记录照常写入，日志提醒把新键补进契约
+            logger.warning(
+                f"[运行记录] 未在 QueryRunRecord 声明的字段：{sorted(map(str, unknown))}")
         # ts 另存一份可读时间，方便直接看库（毫秒时间戳本身不直观）
         doc["datetime"] = datetime.fromtimestamp(doc.get("ts") or time.time()).strftime(
             "%Y-%m-%d %H:%M:%S"
@@ -134,7 +187,7 @@ def _since(days: float) -> float:
     return (datetime.now() - timedelta(days=days)).timestamp()
 
 
-def list_query_runs(days: float = 1.0, limit: int = 0) -> List[Dict[str, Any]]:
+def list_query_runs(days: float = 1.0, limit: int = 0) -> List[QueryRunRecord]:
     """
     取最近 N 天的运行记录（按时间倒序）
 
