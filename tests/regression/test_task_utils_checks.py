@@ -414,11 +414,11 @@ REDIS_CHECKS = [
 ]
 
 @pytest.mark.parametrize("name,fn", PURE_CHECKS, ids=[n for n, _ in PURE_CHECKS])
-def test_task_utils_pure(name, fn):
-    assert fn() == []
+def test_task_utils_pure(name, fn, assert_passed):
+    assert_passed(fn)
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,fn", REDIS_CHECKS, ids=[n for n, _ in REDIS_CHECKS])
-def test_task_utils_redis(name, fn, redis_ready):
-    assert fn() == []
+def test_task_utils_redis(name, fn, redis_ready, assert_passed):
+    assert_passed(fn)

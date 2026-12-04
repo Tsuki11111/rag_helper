@@ -296,27 +296,12 @@ MONGO_CHECKS = [
     ("_check_input_guard_shortcut", _check_input_guard_shortcut),
 ]
 
-def _assert_passed(fn) -> None:
-    """把 `_check_*` 的「空列表 = 通过」契约翻译成 pytest。
-
-    `__SKIP__: 原因` 只在**没有其它真实问题**时算跳过（数据未就绪），
-    否则仍按失败处理 —— 与 app/core/regression.py 的旧 runner 语义一致。
-    """
-    problems = fn() or []
-    skip_reasons = [p.split(":", 1)[1].strip()
-                    for p in problems if p.startswith("__SKIP__:")]
-    real = [p for p in problems if not p.startswith("__SKIP__:")]
-    if skip_reasons and not real:
-        pytest.skip("；".join(skip_reasons))
-    assert real == []
-
-
 @pytest.mark.parametrize("name,fn", PURE_CHECKS, ids=[n for n, _ in PURE_CHECKS])
-def test_confirm_pure(name, fn):
-    _assert_passed(fn)
+def test_confirm_pure(name, fn, assert_passed):
+    assert_passed(fn)
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,fn", MONGO_CHECKS, ids=[n for n, _ in MONGO_CHECKS])
-def test_confirm_mongo(name, fn, mongo_ready):
-    _assert_passed(fn)
+def test_confirm_mongo(name, fn, mongo_ready, assert_passed):
+    assert_passed(fn)

@@ -1259,11 +1259,11 @@ MONGO_CHECKS = [
 ]
 
 @pytest.mark.parametrize("name,fn", PURE_CHECKS, ids=[n for n, _ in PURE_CHECKS])
-def test_main_agent_pure(name, fn):
-    assert fn() == []
+def test_main_agent_pure(name, fn, assert_passed):
+    assert_passed(fn)
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,fn", MONGO_CHECKS, ids=[n for n, _ in MONGO_CHECKS])
-def test_main_agent_mongo(name, fn, mongo_ready):
-    assert fn() == []
+def test_main_agent_mongo(name, fn, mongo_ready, assert_passed):
+    assert_passed(fn)

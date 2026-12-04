@@ -175,5 +175,5 @@ CHECKS = [
 ]
 
 @pytest.mark.parametrize("name,fn", CHECKS, ids=[n for n, _ in CHECKS])
-def test_judge_pure(name, fn):
-    assert fn() == []
+def test_judge_pure(name, fn, assert_passed):
+    assert_passed(fn)

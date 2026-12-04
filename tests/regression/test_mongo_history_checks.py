@@ -266,5 +266,5 @@ CHECKS = [
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,fn", CHECKS, ids=[n for n, _ in CHECKS])
-def test_mongo_history(name, fn, mongo_ready):
-    assert fn() == []
+def test_mongo_history(name, fn, mongo_ready, assert_passed):
+    assert_passed(fn)

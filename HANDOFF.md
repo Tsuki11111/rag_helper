@@ -5085,6 +5085,23 @@ error），子图 `judge_outcome` 判的 `no_match` 只留在 `sub_outcomes[].ou
 **验证**：新增 `_check_no_match_promotion`（全部 no_match / 混合 / 暂停 / 无派发四例，
 外加运行记录 outcome 序列与答案锚点写入次数）；全量 `pytest -q` 156 passed / 22 skipped。
 
+### 3.133 测试跳过语义统一（第 4 批 #30，2026-12-04）
+
+`__SKIP__: 原因`（数据未就绪）此前只有 `test_item_name_confirm_checks.py` 里一份
+本地 `_assert_passed` 会翻译成 `pytest.skip`，其余 `test_*_checks.py` 仍用
+`assert fn() == []` —— 以后有检查迁入并返回 `__SKIP__` 就会被误判成失败。
+
+- `_assert_passed` 移到 `tests/conftest.py`，作为 session 级 `assert_passed` fixture；
+  7 个检查入口（answer_output / gap / judge / main_agent / mongo_history /
+  task_utils / item_name_confirm，含各自的 Mongo/Redis 门控用例）统一改用它。
+- 语义与 `app/core/regression.py` 一致：只有「有 `__SKIP__` 且无真实问题」才跳过；
+  同一轮既有跳过标记又有真实问题仍按失败处理。
+- 新增 `tests/unit/test_skip_semantics.py` 钉住三种输入。
+- conftest 的依赖探测本来就把异常类型名带进跳过原因（InvalidURI /
+  ServerSelectionTimeout 可区分），本次未改。
+
+**验证**：`pytest -q` 157 passed / 22 skipped；`app.core.regression` 42 通过 / 7 跳过 / 0 失败。
+
 ## 4. 已知陷阱（踩过的坑，务必注意）
 
 
