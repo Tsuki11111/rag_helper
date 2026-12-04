@@ -88,10 +88,10 @@ def route_after_retrieval_gate(state: QueryGraphState) -> str:
     """
     检索充分性判定后的两条出边
 
-    - `retry` → 改写检索词，再来一轮（gate 已确认轮次与预算都允许）
+    - `next_route="retrieve"` → 改写检索词，再来一轮（gate 已确认轮次与预算都允许）
     - 其余 → 直接作答（证据已由 gate 选好：充分轮优先，否则回落到第一轮）
     """
-    if (state.get("retrieval_judge") or {}).get("next") == "retry":
+    if (state.get("retrieval_judge") or {}).get("next_route") == "retrieve":
         return "node_query_rewrite"
     return "node_answer_output"
 

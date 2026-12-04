@@ -47,9 +47,9 @@ def _check_retrieval_loop_wiring() -> list:
         problems.append("node_retrieval_gate 未注册到图中")
     if "node_query_rewrite" not in builder.nodes:
         problems.append("node_query_rewrite 未注册到图中")
-    if route_after_retrieval_gate({"retrieval_judge": {"next": "retry"}}) != "node_query_rewrite":
+    if route_after_retrieval_gate({"retrieval_judge": {"next_route": "retrieve"}}) != "node_query_rewrite":
         problems.append("gate 判 retry 时没有走改写节点")
-    if route_after_retrieval_gate({"retrieval_judge": {"next": "answer"}}) != "node_answer_output":
+    if route_after_retrieval_gate({"retrieval_judge": {"next_route": "answer"}}) != "node_answer_output":
         problems.append("gate 判 answer 时没有去作答")
     if route_after_query_rewrite({"retrieval_judge": {"rewrite_ok": True}}) != "node_multi_search":
         problems.append("改写成功后没有回到检索")

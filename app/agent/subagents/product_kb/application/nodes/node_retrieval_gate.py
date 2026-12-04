@@ -129,8 +129,10 @@ def _llm_verdict(state: QueryGraphState, docs: list) -> dict:
 def _decide_next(*, round_no: int, max_rounds: int, verdict: str,
                  budget_ok: bool) -> str:
     """
-    纯函数：本轮之后走哪条边（"retry" / "answer"）
+    纯函数：本轮之后走哪条边（"retrieve" / "answer"）
 
+    注意与判定器的 `verdict` 区分：`verdict="retry"` 只表示「证据不足」，
+    真正是否再检索一轮由这里决定（可能因轮次/预算用尽而作答）。
     三个护栏按优先级：循环关闭 → 轮次用尽 → 剩余预算不够。
     任何一条成立都直接作答 —— **宁可答得保守，也不无限重试**。
     """
@@ -142,7 +144,7 @@ def _decide_next(*, round_no: int, max_rounds: int, verdict: str,
         return "answer"
     if not budget_ok:
         return "answer"
-    return "retry"
+    return "retrieve"
 
 
 def _choose_evidence(*, next_route: str, round_no: int, docs: list, web_only: bool,
@@ -169,7 +171,7 @@ def node_retrieval_gate(state: QueryGraphState) -> QueryGraphState:
     节点: 判断检索充分性 (node_retrieval_gate)
 
     :param state: 需包含 session_id / original_query / rewritten_query / reranked_docs
-    :return: 更新轮次、判定、历史与证据选择；`retrieval_judge.next` 决定路由
+    :return: 更新轮次、判定、历史与证据选择；`retrieval_judge.next_route` 决定路由
     """
     function_name = sys._getframe().f_code.co_name
     logger.info(f"[{NODE_NAME}] [{function_name}] 开始处理")
@@ -251,13 +253,13 @@ def node_retrieval_gate(state: QueryGraphState) -> QueryGraphState:
             "rewrite_hint": judged.get("rewrite_hint") or "",
             "reason": judged.get("reason") or "",
             "round": round_no,
-            "next": next_route,
+            "next_route": next_route,
         }
         logger.info(
             f"[{NODE_NAME}] [{function_name}] 第 {round_no} 轮：verdict={verdict}，"
             f"reason={judge['reason']}，证据 {len(docs)} 条"
             f"（本地 {n_local} / 联网 {n_web}），"
-            f"下一步={'再检索一轮' if next_route == 'retry' else '作答'}{stop_reason}"
+            f"下一步={'再检索一轮' if next_route == 'retrieve' else '作答'}{stop_reason}"
         )
 
         update = {
@@ -295,7 +297,7 @@ def _check_gate_routing_and_evidence() -> list:
 
     route_cases = [
         ("充分", dict(round_no=1, max_rounds=2, verdict="sufficient", budget_ok=True), "answer"),
-        ("不足且可重试", dict(round_no=1, max_rounds=2, verdict="retry", budget_ok=True), "retry"),
+        ("不足且可重试", dict(round_no=1, max_rounds=2, verdict="retry", budget_ok=True), "retrieve"),
         ("达轮次上限", dict(round_no=2, max_rounds=2, verdict="retry", budget_ok=True), "answer"),
         ("预算不足", dict(round_no=1, max_rounds=2, verdict="retry", budget_ok=False), "answer"),
         ("循环关闭", dict(round_no=1, max_rounds=1, verdict="retry", budget_ok=True), "answer"),
@@ -309,7 +311,7 @@ def _check_gate_routing_and_evidence() -> list:
     docs2 = [{"text": "第二轮", "score": 0.9, "source": "local"}]
     # 重试轮不改写证据
     got, _ = _choose_evidence(
-        next_route="retry", round_no=1, docs=docs1, web_only=False,
+        next_route="retrieve", round_no=1, docs=docs1, web_only=False,
         best_docs=[], best_web_only=False, anchor_docs=docs1, anchor_web_only=False)
     if got is not None:
         problems.append(f"重试轮不该改写证据，实得 {got!r}")

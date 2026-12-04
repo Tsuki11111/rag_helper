@@ -73,7 +73,7 @@ class QueryGraphState(TypedDict):
     # —— 这是防目标漂移的核心，别把两者合并
     retrieval_query: str
     retrieval_round: int          # 已完成的检索轮次（1 起；首轮检索期间为 0）
-    retrieval_judge: dict         # 最近一次充分性判定：verdict / missing / rewrite_hint / next / rewrite_ok
+    retrieval_judge: dict         # 最近一次充分性判定：verdict / missing / rewrite_hint / next_route / rewrite_ok
     retrieval_history: list       # 每轮 {round, query, verdict, missing, top1_score, n_local, n_web}
     # 第一轮证据（回落用）与「判定充分」那一轮的证据（选中用）。
     # 循环耗尽时**只用第一轮证据**作答 —— 一次糟糕的改写最多浪费成本，不污染答案
