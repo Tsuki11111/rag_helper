@@ -232,9 +232,10 @@ node_entry
 | 内容 | `md_content` / `chunks` / `item_name` / `item_name_embedding` | 解析与识别产物 |
 | 续跑 | `file_hash` / `tenant_id` | 服务重启续跑时收尾用；**必须在 TypedDict 声明**，否则 LangGraph 静默丢弃（HANDOFF §4.4） |
 
-`chunks` 的形状见 `app/importing/state.py` 的 `Chunk`（`total=False`，键与 Milvus
-payload 一致，按切分 / 产品名 / 向量 / 稳定键 / 政策五组声明）；后续向量化与图谱
-导入都消费它。
+`chunks` 的形状见 `app/importing/state.py` 的 `Chunk`（`total=False`，按切分 /
+产品名 / 向量 / 稳定键 / 政策五组声明）。这是**节点之间的字段全集**，不等于
+Milvus payload：`kb_chunks` 只写 12 个字段，`part` 落库时映射为 `section_index`，
+`heading_path` / `embedding_text` 与政策字段不入库。后续向量化与图谱导入都消费它。
 
 ### 3.3 PDF 解析（MinerU）
 
@@ -507,6 +508,10 @@ Neo4j **不存正文**；查询时拿 `chunk_id` 回 Milvus 取 `content`。
 **口径**：缺口 = `outcome == "no_match"` 或 `web_only == True`；**注入尝试不算缺口**；
 问题经 NFKC + casefold + 去空白/零宽 + 去标点后去重计数。
 `gap_id = sha1(归一化问题)[:12]` —— 状态挂在这个 id 上，与聚合顺序、展示排序无关。
+
+> 现状（2026-12-04 复核）：顶层 `query_runs.outcome` 不写 `no_match`（它只在
+> `sub_outcomes[].outcome` 里），生产记录上缺口报表实际只靠 `web_only` 命中。
+> 见 HANDOFF §3.131。
 
 **流程**：
 
@@ -995,9 +1000,10 @@ Service + Protocol + 构造注入；图型 agent 的节点仍是 LangGraph 直�
 1. `is_stream=False`：子 agent 没有 SSE 队列，流式分支只会推给空气；
 2. `get_subagent_app()` **不带 checkpointer**：`task` 会把父 config（含 `thread_id`）
    带进子图，共用 saver 会把两张图的检查点写进同一个 thread；
-3. **复用父累加器**：子图不新建 `usage_context`，而是在父 `acc` 上打快照；
-   子调用仍写进整轮账本，`sub_outcomes.usage` 用 `mark/since` 的差值保留子账；
-   跑完 `clear_task` 清进度。
+3. **复用父累加器**：正常问答轮子图不新建 `usage_context`，而是在父 `acc` 上打快照
+   （CLI / 单测直调没有父账时退回独立 `usage_context`）；子调用仍写进整轮账本，
+   `sub_outcomes.usage` 用 `mark/since` 的差值保留子账；快照在
+   `_invoke_rag_subgraph` 里取，跑完 `clear_task` 清进度、`_rag_task` 在 finally 里清阶段耗时。
 
 ### 5.3 `run_main_agent`：一轮询问的生命周期
 
@@ -1018,9 +1024,10 @@ Service + Protocol + 构造注入；图型 agent 的节点仍是 LangGraph 直�
 5. **整轮归因与预算**：`usage_context(trace_id=run_id, turn_started_at=t0,
    wall_clock_budget=180s, token_budget=QUERY_TOKEN_BUDGET)`；RAG 子图复用同一个 `acc`；
 6. **消费流**：`stream_consumer.consume_stream` 每步查 deadline 与停止标志；暂停抛 `_PausedByUser`；
-7. **收尾**：合并子图配图、单次派发时按最终回复引用裁图、
+7. **收尾**（`_finalize_turn`）：合并子图配图、单次派发时按最终回复引用裁图、
    回复 + images + trace 存 `chat_message`、**首次作答写答案锚点（SETNX，
-   后续轮次只读不覆盖）**、写 `query_runs`、发 final、
+   后续轮次只读不覆盖）**、发 final 事件，**之后再**写 `query_runs`（先保证用户
+   拿到回复，落库失败不阻塞事件）、
    返回 `TURN_RESULT_FIELDS` 固定键集（`app/agent/runtime/events.py::build_turn_result`）：
    run_id / reply / outcome / error / usage_text / usage / images / products / forms /
    web_only / sub_outcomes / grounding。

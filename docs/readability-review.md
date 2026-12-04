@@ -222,7 +222,9 @@ except Exception as exc:
 ### 31. 文档与代码一致性
 
 - `docs/structure.md` §8 已列 5 条结构待办（core/utils 拆分、main_agent 拆分、product_kb ports 等），本次审查确认仍然有效，不重复列。
-- 已知过期点：`implementation.md:213-214`（embeddings_content）、`implementation.md:933/2214`（字面匹配优先）、`mongo_run_clients.py:13-15`（segment=resume）、`document_admin.py:411-413`（SQLite/四处）。改代码时顺手修正，不要单独开文档 PR。
+- 已知过期点（2026-12-04 复核）：`embeddings_content`、`segment=resume`、
+  SQLite/四处、「字面匹配优先」均已在第 1～3 批顺手修正，当前无已知过期点。
+  改代码时发现新的过期点继续顺手修正，不要单独开文档 PR。
 
 ---
 
@@ -257,9 +259,12 @@ except Exception as exc:
 | 第 2 批 | `bb074f7` `3478d58` `2c4ed49` `a310c21` `8afc3f9` `3e212a4` `1bd8706` `98525a2` | `pytest -q` 128 / 22；`app.core.regression` 42 通过 / 7 跳过 |
 | 第 3 批 | `3ed8534`（#20）`ef06249`（#21）`2a5d768`（#24）`b2dd0af`（#22）`bbb9b33`（#23）`4456450` + `012fb72`（#25） | `pytest -q` 150 / 22；`app.core.regression` 42 / 7 / 0；每项独立提交，新增 6 个单测/回归用例文件或检查 |
 | 顺带修复 | `9116f2b` | `agent_pb2_grpc.py` 的 RPC 注释乱码（protoc 按 GBK 读 UTF-8 proto 所致），从 proto 重新生成 |
+| 第三批审查收尾 | `375abcb`（测试）+ 本提交（注释与文档） | `pytest -q` 155 / 22；`app.core.regression` 42 / 7 / 0 |
 
 第 3 批每项都按复核意见先补测试再动结构；`capture_evidence` 接线、返回键集、
 解析器键集、切片字段读取、运行记录字段、重试退避序列都有自动断言。
+独立复核后又补了一轮断言加固与文档校正（上一行），并记录了知识缺口报表的
+既有语义缺口（顶层 `outcome` 不写 `no_match`，详见 HANDOFF §3.131）。
 
 **未覆盖**：本机 Docker 未启动（无 Mongo/Milvus/Redis），第 3 批要求的「真实问答冒烟」
 没有执行；需要时在联合环境跑一轮问答，核对 `query_runs.sub_outcomes` 仍是 16 键、

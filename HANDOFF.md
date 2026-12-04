@@ -5028,6 +5028,43 @@ P1 六项 + 一处乱码。每项先补测试再动结构，独立提交；方�
 **顺带发现（未改）**：`agent_pb2.pyi` 停留在 2026-10-21，缺 11 月加入的表单字段
 （`FormResult`、`forms`、`FormOption` 等），只影响 IDE 补全；要不要重新生成待定。
 
+### 3.131 第三批独立审查的收尾修正（2026-12-04）
+
+第三批 6 个重构提交经 4 个维度（行为 / 测试 / 文档 / 唱反调）独立复核：无运行期缺陷，
+但测试断言不够狠、文档有几处与实现不符。本次补齐。
+
+1. **测试加固**
+   - `_check_invoke_rag_subgraph_accounting`：父账先垫一笔历史，断言父账累计 2 次、
+     差值只含本次（tokens 10/15、成本 0.001、`by_node` 只有 `rag_subagent`）——
+     原先父账为空，`since` 与 `summary` 区分不开；
+   - `_check_rag_task_outcome_shape`：reranked_docs 加重复 `chunk_id=11`（topk 4/3/1、
+     ids 仍 `["11","12"]`）；补 rounds=1 + sufficient 用例，钉住 `retry_recovered=False`；
+   - `_check_turn_result_branches`：键集改为正反相等（多键也报）；补推广成功、
+     表单成功/失败、`_finalize_turn`（真实累加器）三条纯用例，钉住「表单返回值恒
+     answered、运行记录按 ok 记 error」的既有口径分裂；
+   - `test_import_state.py`：AST 扫描补局部别名（`doc` / `c` / `first` / `item` /
+     `section` 等），并加一条「别名确实被扫到」的覆盖断言；
+   - `test_resolved_product_shape.py`：补构造器取值透传、`unavailable` 节点级用例
+     （断言 `SERVICE_UNAVAILABLE_ANSWER`）。
+2. **文档更正**
+   - §8.4：一轮一条（删「确认中断那轮两条」）、`judge_outcome` 出处、
+     `waiting_user` 不再挂检查点、落库点在 `_finalize_turn`；
+   - `implementation.md` §3.2 Chunk 与 Milvus payload 的区别、§5.2 CLI 直调退回
+     `usage_context`、§5.3 先发 final 再写 `query_runs`；
+   - `stage_timing.py`：快照在 `_invoke_rag_subgraph`、`clear` 在 `_rag_task` 的 finally；
+   - `QueryRunRecord.outcome` 注释改为顶层五档，`OUTCOME_*` 只属于子图结局；
+     `ts` 注释「毫秒」改「秒」；
+   - `readability-review.md` 的过期点清单清理。
+
+3. **顺带核实的既有语义缺口（未改生产逻辑）**：顶层 `query_runs.outcome` 从不写
+   `no_match`（它由 `judge_outcome` 产出，只进 `sub_outcomes[].outcome`），而
+   `list_knowledge_gaps` 与 `knowledge_gaps._is_gap_run` 都查顶层 `no_match` ——
+   生产记录上知识缺口报表实际只靠 `web_only` 命中。已在两处注释与 §8.4 标注；
+   是否把子图 `no_match` 提升到顶层需要单独决策（会改变报表口径与历史对比）。
+
+**验证**：`pytest -q` 155 passed / 22 skipped；`python -m app.core.regression`
+42 通过 / 7 跳过 / 0 失败。
+
 ## 4. 已知陷阱（踩过的坑，务必注意）
 
 
@@ -6459,7 +6496,7 @@ chunk 返回 usage。
 
 #### 查询运行记录（`query_runs`）
 
-**一轮问答一条**（确认中断那轮两条），落在 MongoDB 集合 `query_runs`，是**评测的输入**
+**一轮问答一条**，落在 MongoDB 集合 `query_runs`，是**评测的输入**
 （见[「评估路线」](#评估路线待办与进度)的 P0）。此前这些只推给前端就丢了，
 想统计「通过率」「降级路数」「成本趋势」只能去解析日志文本。
 
@@ -6489,7 +6526,14 @@ chunk 返回 usage。
 
 两个名字容易混：**知识盲区看的是「内容缺什么」，被拦下的看的是「谁在打」** —— 前者驱动补文档，后者驱动看安全。
 
-**`outcome` 七档**，判定逻辑在 `query_service.judge_outcome()`：
+> 现状（2026-12-04 复核）：顶层 `outcome` 不写 `no_match`（它只出现在
+> `sub_outcomes[].outcome`），所以生产记录上「知识盲区」实际只靠 `web_only` 命中。
+> 见 §3.131。
+
+**子图结局（`sub_outcomes[].outcome`）七档**，判定逻辑在
+`product_kb/domain/outcome.py::judge_outcome()`（2026-10-12 从 `query_service` 搬来）。
+顶层 `query_runs.outcome` 由主 agent 写，只有 `answered` / `blocked` / `rejected` /
+`paused` / `error` 五档；`no_match` / `waiting_user` 只属于子图结局。
 
 | 值 | 什么情况 |
 |---|---|
@@ -6498,7 +6542,7 @@ chunk 返回 usage。
 | `rejected` | 被模型服务内容审核拒绝（见[「异常分级处置」](#异常分级处置)） |
 | `blocked` | 输入护栏命中：问题像在给模型下指令，**一次模型都没调**（见[「提示词注入护栏」](#提示词注入护栏)） |
 | `paused` | 用户主动暂停，本轮作废 |
-| `waiting_user` | 图主动中断、在等用户确认产品（**这一段到此为止**，不选就挂到检查点 TTL） |
+| `waiting_user` | 子图把候选交回调用方去问用户，**这一段到此为止**（无状态化后不再图内中断、不挂检查点） |
 | `error` | 预算中止或执行异常（`error` 字段带文案） |
 
 ##### 三个设计取舍
@@ -6510,8 +6554,9 @@ chunk 返回 usage。
 详见 §3.22 的原始记录。
 
 **`waiting_user` 是第六档，不在最初设计的五档里**
-它不是任何一种「结束」，但**确实是一段真实的终点**（用户不选就永远挂到 TTL 到期），
-归进另外五档里任何一个都是说谎。判定顺序也有讲究：先看中断/暂停，再看答案形态 ——
+它不是任何一种「结束」，但**确实是一段真实的终点**（候选交回调用方，用户不接着问
+就没有下文），归进另外五档里任何一个都是说谎。判定顺序也有讲究：先看
+`need_confirm` / 暂停，再看答案形态 ——
 审核拒绝的 `answer` 是预设文本、参考切片也是空的，**不先判它就会被误记成 `no_match`**。
 
 **`topk_chunk_ids` 一律存成字符串**
@@ -6520,7 +6565,8 @@ chunk 返回 usage。
 「明明召回了却算没命中」。存下来之后，P2 标了 gold 就能直接算 Recall@K / MRR，不必重跑历史。
 
 **写入绝不能反过来弄坏主流程**：`save_query_run` 自己吞异常，且带快失败（2 秒）+ 60 秒熔断，
-与账本同款；落库点在 `run_query_graph` 的 `try/finally` 之外，任何情况下都不该让用户拿不到答案。
+与账本同款；落库点在 `_finalize_turn` / 各分支自己的收尾里，不在模型调用的 try 块中，
+任何情况下都不该让用户拿不到答案。
 
 #### 结构化日志
 
@@ -7288,7 +7334,7 @@ SYSTEM_PROMPT 加 `answer_out` 模板里不带占位符的长句（≥12 字）�
 | `chat_message` | 会话历史（有 `session_id` + `ts` 复合索引；但**取历史按 `_id` 排序**，见下） |
 | `imported_documents` | 上传去重指纹（`file_hash` 唯一索引） |
 | `llm_usage` | 调用账本，每次模型调用一条（append-only，`ts` / `trace_id` / `tenant_id` 索引），见[「调用记账」](#调用记账) |
-| `query_runs` | 查询运行记录，**一轮问答一条**（确认中断那轮两条，`segment` 区分；`ts` / `trace_id` / `session_id` 索引），见[「查询运行记录」](#查询运行记录query_runs) |
+| `query_runs` | 查询运行记录，**一轮问答一条**（`ts` / `trace_id` / `session_id` 索引），见[「查询运行记录」](#查询运行记录query_runs) |
 | `users` | 访问密钥（只存 sha256）与租户标识，见[「访问鉴权」](#访问鉴权) |
 | `checkpoints` / `checkpoint_writes` | LangGraph 检查点（两张图共用；有 **7 天 TTL 索引**，见[「图检查点」](#图检查点checkpointer)） |
 
