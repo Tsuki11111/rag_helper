@@ -405,8 +405,9 @@ schema、不重新 embedding。
   默认章节/步骤通用；只有证据明确写出型号差异时才说明差异，不得反向推断“当前型号不支持”。
   检索仍按标准 `item_name`（当前同一手册同一 item_name），不等于按严格型号过滤。
 - 产品层走 BM25 + 规则，不走向量：显式名/别名/型号/部件优先，BM25 只补候选；输出
-  `status=confirmed|candidates|none`、`provenance`、`manual_id`、`target_model`、
-  `model_names`、`variant/variant_options`。
+  `status=confirmed|candidates|none|unavailable`、`item_names`、`provenance`、`manual_id`、
+  `target_model`、`variant/variant_options`，键集由 `ResolvedProduct` 统一声明；
+  `unavailable` 表示目录依赖不可用（2026-11-23 起，见 2.41），与「目录里没有」区分。
 - `step_3` 只做 query 改写，不再输出 `item_names`，也不向模型灌标准名目录；产品识别统一交给
   `resolve_product(user_question)`，用户原话优先于主 agent 的 task 描述。
 - 有确认产品但缺规格 → `need_confirm=True`，问“全幅还是半幅”；有候选 → 候选卡片；

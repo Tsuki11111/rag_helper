@@ -32,7 +32,10 @@ from app.core.logger import logger
 from app.lm.lm_utils import get_llm_client
 from app.agent.subagents.product_kb.domain.outcome import SERVICE_UNAVAILABLE_ANSWER
 from app.agent.subagents.product_kb.domain.state import QueryGraphState
-from app.agent.subagents.product_kb.application.product_resolver import resolve_product
+from app.agent.subagents.product_kb.application.product_resolver import (
+    ResolvedProduct,
+    resolve_product,
+)
 from app.utils.task_utils import add_running_task, add_done_task
 
 # 节点名，与 main_graph.py 中 add_node 注册的名称保持一致，用于日志前缀
@@ -190,6 +193,27 @@ def step_3_rewrite_query(query: str, history: List[Dict[str, Any]]) -> Dict[str,
         if is_content_rejected(e):
             return {**result, "rejected": True}
         return result
+
+
+def _align_result_from_resolved(resolved: ResolvedProduct) -> Dict[str, Any]:
+    """把 resolver 结果翻译成 step_6 的对齐结果（唯一一处键名转换）。
+
+    - `item_names` → `confirmed_item_names`：沿用既有键名，step_6 与 3 个测试文件
+      都按它断言；
+    - `corrections` 由本节点维护（当前恒为空），不来自 resolver；
+    - 其余字段一一对应，缺省值在这里补齐。
+    """
+    return {
+        "status": resolved.get("status") or "none",
+        "confirmed_item_names": resolved.get("item_names") or [],
+        "manual_id": resolved.get("manual_id") or "",
+        "target_model": resolved.get("target_model") or "",
+        "candidates": resolved.get("candidates") or [],
+        "near": resolved.get("near") or [],
+        "corrections": {},
+        "variant_options": resolved.get("variant_options") or [],
+        "needs_variant": bool(resolved.get("needs_variant")),
+    }
 
 
 def step_6_check_confirmation(
@@ -395,17 +419,7 @@ def node_item_name_confirm(state: QueryGraphState) -> QueryGraphState:
                     f"{retried.get('target_model') or retried.get('item_names')}"
                 )
                 resolved = retried
-        align_result = {
-            "status": resolved.get("status") or "none",
-            "confirmed_item_names": resolved.get("item_names") or [],
-            "manual_id": resolved.get("manual_id") or "",
-            "target_model": resolved.get("target_model") or "",
-            "candidates": resolved.get("candidates") or [],
-            "near": resolved.get("near") or [],
-            "corrections": {},
-            "variant_options": resolved.get("variant_options") or [],
-            "needs_variant": bool(resolved.get("needs_variant")),
-        }
+        align_result = _align_result_from_resolved(resolved)
         logger.info(
             f"[{NODE_NAME}] [{function_name}] 产品解析：status={resolved.get('status')}，"
             f"确认={align_result['confirmed_item_names']}，"

@@ -242,9 +242,53 @@ def _check_rewrite_keeps_subject() -> list:
 
     return problems
 
+def _check_align_result_wired() -> list:
+    """
+    离线自测：resolve_product → _align_result_from_resolved → step_6 的接线
+
+    打桩改写与解析（不调模型、不连 Milvus），走一遍生产路径的 confirmed 分支，
+    守住适配器真的接在节点里、`item_names` 与 `manual_id` 没有在中途丢失。
+
+    :return: 问题描述列表，空表示通过
+    """
+    from app.agent.subagents.product_kb.domain.state import create_query_default_state
+    from app.utils.task_utils import clear_task
+
+    problems = []
+    real_rewrite, real_resolve = _nc.step_3_rewrite_query, _nc.resolve_product
+    _nc.step_3_rewrite_query = lambda q, h: {"rewritten_query": q}
+    _nc.resolve_product = lambda q, context="": {
+        "status": "confirmed",
+        "item_names": ["Brother HAK 180 烫金机"],
+        "manual_id": "hak180使用说明书",
+        "target_model": "HAK180",
+        "candidates": [], "near": [],
+        "variant_options": [], "needs_variant": False,
+    }
+    sid = "selftest_align_wired"
+    try:
+        st = create_query_default_state(
+            session_id=sid, original_query="HAK180 怎么装膜", is_stream=False)
+        result = node_item_name_confirm(st)
+        if result.get("item_names") != ["Brother HAK 180 烫金机"]:
+            problems.append(f"确认产品没写进 item_names：{result.get('item_names')!r}")
+        if result.get("manual_id") != "hak180使用说明书":
+            problems.append(f"manual_id 丢了：{result.get('manual_id')!r}")
+        if result.get("target_model") != "HAK180":
+            problems.append(f"target_model 丢了：{result.get('target_model')!r}")
+    except Exception as e:
+        problems.append(f"接线路径抛异常：{type(e).__name__}: {e}")
+    finally:
+        _nc.step_3_rewrite_query = real_rewrite
+        _nc.resolve_product = real_resolve
+        clear_task(sid)
+    return problems
+
+
 PURE_CHECKS = [
     ("_check_unknown_product_no_match", _check_unknown_product_no_match),
     ("_check_rewrite_keeps_subject", _check_rewrite_keeps_subject),
+    ("_check_align_result_wired", _check_align_result_wired),
 ]
 
 MONGO_CHECKS = [

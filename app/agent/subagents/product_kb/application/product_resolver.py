@@ -15,7 +15,7 @@ import json
 import re
 import unicodedata
 from dataclasses import dataclass
-from typing import Any, Iterable
+from typing import Any, Iterable, TypedDict
 
 from app.clients.kb_cache import get_kb_cache_version
 from app.clients.milvus_clients import get_milvus_client
@@ -34,9 +34,34 @@ class ResolverUnavailable(RuntimeError):
     """产品目录依赖不可用（Milvus 未就绪），不是「目录里没有这个产品」"""
 
 
-def empty_result(status: str = "none") -> dict:
-    return {"status": status, "product_ids": [], "item_names": [],
-            "candidates": [], "near": [], "variant_options": [], "needs_variant": False}
+class ResolvedProduct(TypedDict):
+    """产品解析结果：`empty_result` / `_confirmed` / `_candidates` 必须返回同一套键。"""
+
+    status: str                          # confirmed / candidates / none / unavailable
+    item_names: list[str]                # 已确认产品标准名；candidates/none 时为空
+    manual_id: str
+    target_model: str
+    candidates: list[dict[str, Any]]     # 候选卡片：item_name/file_title/score/near/provenance
+    near: list[dict[str, Any]]
+    provenance: str                      # alias / model / part / bm25；无命中为空串
+    variant: str                         # 仅 confirmed 且识别出规格时非空
+    variant_options: list[str]
+    needs_variant: bool
+
+
+def empty_result(status: str = "none") -> ResolvedProduct:
+    return {
+        "status": status,
+        "item_names": [],
+        "manual_id": "",
+        "target_model": "",
+        "candidates": [],
+        "near": [],
+        "provenance": "",
+        "variant": "",
+        "variant_options": [],
+        "needs_variant": False,
+    }
 
 _NORM_RE = re.compile(r"[^0-9a-z\u4e00-\u9fff]+")
 _ASCII_RE = re.compile(r"[a-z0-9]+(?:[._\-/][a-z0-9]+)*")
@@ -63,11 +88,6 @@ class ProductEntry:
     manual_id: str = ""
     variants: tuple[str, ...] = ()
     category: str = ""
-
-    @property
-    def product_id(self) -> str:
-        # 当前 Milvus 没有独立 product_id；标准名就是稳定主键。
-        return self.item_name
 
     def search_text(self) -> str:
         return " ".join([
@@ -141,16 +161,14 @@ class ProductResolver:
 
     def _confirmed(self, entry: ProductEntry, provenance: str,
                    variant: str = "", variant_options: list[str] | None = None,
-                   target_model: str = "") -> dict:
+                   target_model: str = "") -> ResolvedProduct:
         options = list(variant_options or [])
         needs_variant = bool(options) and not variant
         return {
             "status": "confirmed",
-            "product_ids": [entry.product_id],
             "item_names": [entry.item_name],
             "manual_id": entry.manual_id or entry.file_title,
             "target_model": target_model or _matched_model("", entry),
-            "model_names": list(entry.model_names),
             "candidates": [],
             "near": [],
             "provenance": provenance,
@@ -159,7 +177,7 @@ class ProductResolver:
             "needs_variant": needs_variant,
         }
 
-    def _candidates(self, pairs: list[tuple[float, ProductEntry, str]]) -> dict:
+    def _candidates(self, pairs: list[tuple[float, ProductEntry, str]]) -> ResolvedProduct:
         candidates = []
         seen = set()
         for score, entry, provenance in pairs:
@@ -175,13 +193,13 @@ class ProductResolver:
             })
         return {
             "status": "candidates",
-            "product_ids": [c["item_name"] for c in candidates],
             "item_names": [],
             "manual_id": "",
             "target_model": "",
-            "model_names": [],
             "candidates": candidates,
             "near": [],
+            "provenance": "",
+            "variant": "",
             "variant_options": [],
             "needs_variant": False,
         }
@@ -224,7 +242,7 @@ class ProductResolver:
                         hits[entry.item_name] = (float(len(mn)) + 10.0, entry, "model")
         return sorted(hits.values(), key=lambda x: x[0], reverse=True)
 
-    def resolve(self, query: str, context: str = "") -> dict:
+    def resolve(self, query: str, context: str = "") -> ResolvedProduct:
         query = (query or "").strip()
         if not query or not self.entries:
             return empty_result()
@@ -343,7 +361,7 @@ def get_resolver(force: bool = False) -> ProductResolver | None:
     return resolver
 
 
-def resolve_product(query: str, context: str = "") -> dict:
+def resolve_product(query: str, context: str = "") -> ResolvedProduct:
     """对用户原话做产品实体解析。
 
     依赖不可用（Milvus 没起）和「目录里确实没有这个产品」必须分开：前者返回
