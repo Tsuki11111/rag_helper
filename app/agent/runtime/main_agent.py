@@ -200,6 +200,104 @@ def _strip_sub_outcome_evidence(sub_outcomes: list) -> list:
             for item in (sub_outcomes or []) if isinstance(item, dict)]
 
 
+def _invoke_rag_subgraph(state_in: dict, sid: str) -> tuple:
+    """
+    跑一次检索子图，返回 `(final, stage_ms, sub_usage)`
+
+    记账分两种（M4-T3 的约定）：
+    - 有父累加器（正常问答轮）：复用父账本，`mark/since` 取差值留一份
+      「本次子调用单独花了多少」；`bind_context` 只把 node 改成本段，跑完还原。
+    - 没有父累加器（CLI / 单测直调）：临时开一本独立账，跑完取 `summary()`。
+
+    `invoke + snapshot` 原本在 `_rag_task` 的两条分支里各抄一遍，改一处漏一处
+    就会让两条路径行为分叉；集中到这里后只保留一个入口。
+    """
+    parent_acc = raw_context().get("acc")
+    if parent_acc is not None:
+        usage_mark = parent_acc.mark()
+        token = bind_context(node="rag_subagent")
+        try:
+            final = get_subagent_app().invoke(state_in)
+            stage_ms = stage_timing.snapshot(sid)
+        finally:
+            reset_context(token)
+        sub_usage = parent_acc.since(usage_mark)
+    else:
+        with usage_context(session_id=sid, node="rag_subagent") as child_acc:
+            final = get_subagent_app().invoke(state_in)
+            stage_ms = stage_timing.snapshot(sid)
+            sub_usage = child_acc.summary()
+    return final, stage_ms, sub_usage
+
+
+def _build_sub_outcome(final: dict, *, question: str, sid: str, sub_usage: dict,
+                       stage_ms: dict, capture: bool) -> dict:
+    """
+    把一次检索子图的产出整理成 `_SUB_OUTCOMES` 的一条结局（纯函数，16 键）
+
+    `capture` 由调用方从 `_CAPTURE_EVIDENCE` 读好传入，本函数不碰 ContextVar，
+    这样用一份 state 就能离线断言。返回值由 `_finalize_turn` 汇总进 query_runs：
+    - `outcome` / `web_only`：结局口径与「纯联网」信号
+    - `topk_*` / `retrieval_*`：检索指标与循环指标（重试触发率 / 恢复率）
+    - `evidence`：评测用切片正文；`capture=False` 时为空（不进运行记录）
+    - `usage` / `stage_timings`：本次子调用的账目与分阶段耗时
+    """
+    judge_meta = final.get("retrieval_judge") or {}
+    rounds = int(final.get("retrieval_round") or 1)
+    docs = [d for d in (final.get("reranked_docs") or []) if isinstance(d, dict)]
+    # 生成侧可能补了同章节证据（answer 节点），它只用于 judge 证据采集，
+    # 不能混进 docs 的 TopK/Recall 口径。
+    evidence_docs = [
+        d for d in (final.get("evidence_docs") or docs) if isinstance(d, dict)
+    ]
+    local_ids = []
+    topk_local = topk_web = 0
+    for doc in docs:
+        if doc.get("source") == "web":
+            topk_web += 1
+        else:
+            topk_local += 1
+            cid = doc.get("chunk_id")
+            if cid is not None:
+                try:
+                    local_ids.append(int(cid))
+                except (TypeError, ValueError):
+                    pass
+    ids = list(dict.fromkeys(str(cid) for cid in local_ids))
+    evidence = []
+    if capture:
+        seen_evidence = set()
+        for doc in evidence_docs[:20]:
+            item = _doc_evidence(doc, include_text=True)
+            key = (item["source"], item["chunk_id"] or item["url"])
+            if key in seen_evidence:
+                continue
+            seen_evidence.add(key)
+            evidence.append(item)
+    return {
+        "outcome": judge_outcome(final),
+        "web_only": bool(final.get("web_only")),
+        "rag_query": _clean_text(question),
+        "answer_mode": final.get("answer_mode") or "",
+        "rag_session_id": sid,
+        "topk_total": len(docs),
+        "topk_local": topk_local,
+        "topk_web": topk_web,
+        "topk_chunk_ids": ids,
+        "evidence": evidence,
+        "retrieval_rounds": rounds,
+        "retrieval_verdict": judge_meta.get("verdict") or "",
+        "retry_recovered": bool(
+            rounds > 1 and judge_meta.get("verdict") == "sufficient"),
+        "retrieval_queries": [
+            h.get("query") for h in (final.get("retrieval_history") or [])
+            if isinstance(h, dict) and h.get("query")
+        ],
+        "usage": _json_native(sub_usage),
+        "stage_timings": stage_ms,
+    }
+
+
 def _rag_task(payload: dict) -> dict:
     """
     RAG 检索图作为 subagent 的适配层（deepagents 的 `task` 工具调它）
@@ -231,24 +329,7 @@ def _rag_task(payload: dict) -> dict:
 
     stage_timing.start(sid)
     try:
-        parent_acc = raw_context().get("acc")
-        if parent_acc is not None:
-            # 复用父累加器：record() 仍写进整轮账本、SSE usage 也带 RAG；
-            # 用快照差值给 sub_outcomes 留一份「本次子调用单独花了多少」。
-            usage_mark = parent_acc.mark()
-            token = bind_context(node="rag_subagent")
-            try:
-                # 进入检索链路并得到检索链路最终的模型回复
-                final = get_subagent_app().invoke(state_in)
-                stage_ms = stage_timing.snapshot(sid)
-            finally:
-                reset_context(token)
-            sub_usage = parent_acc.since(usage_mark)
-        else:
-            with usage_context(session_id=sid, node="rag_subagent") as child_acc:
-                final = get_subagent_app().invoke(state_in)
-                stage_ms = stage_timing.snapshot(sid)
-                sub_usage = child_acc.summary()
+        final, stage_ms, sub_usage = _invoke_rag_subgraph(state_in, sid)
         if stage_ms:
             logger.info(f"[{NODE_NAME}] [stage_trace] {stage_ms}")
         # 子图结局收集：透传给主 agent 的运行记录（「知识盲区」等信号的原料，M4-T3）。
@@ -257,61 +338,9 @@ def _rag_task(payload: dict) -> dict:
         # 可能另补同章节证据，放在 evidence_docs，只用于 judge 证据采集。
         collector = _SUB_OUTCOMES.get()
         if collector is not None:
-            judge_meta = final.get("retrieval_judge") or {}
-            rounds = int(final.get("retrieval_round") or 1)
-            docs = [d for d in (final.get("reranked_docs") or []) if isinstance(d, dict)]
-            # 生成侧可能补了同章节证据（answer 节点），它只用于 judge 证据采集，
-            # 不能混进 docs 的 TopK/Recall 口径。
-            evidence_docs = [
-                d for d in (final.get("evidence_docs") or docs) if isinstance(d, dict)
-            ]
-            local_ids = []
-            topk_local = topk_web = 0
-            for doc in docs:
-                if doc.get("source") == "web":
-                    topk_web += 1
-                else:
-                    topk_local += 1
-                    cid = doc.get("chunk_id")
-                    if cid is not None:
-                        try:
-                            local_ids.append(int(cid))
-                        except (TypeError, ValueError):
-                            pass
-            ids = list(dict.fromkeys(str(cid) for cid in local_ids))
-            capture = bool(_CAPTURE_EVIDENCE.get())
-            evidence = []
-            if capture:
-                seen_evidence = set()
-                for doc in evidence_docs[:20]:
-                    item = _doc_evidence(doc, include_text=True)
-                    key = (item["source"], item["chunk_id"] or item["url"])
-                    if key in seen_evidence:
-                        continue
-                    seen_evidence.add(key)
-                    evidence.append(item)
-            collector.append({
-                "outcome": judge_outcome(final),
-                "web_only": bool(final.get("web_only")),
-                "rag_query": _clean_text(question),
-                "answer_mode": final.get("answer_mode") or "",
-                "rag_session_id": sid,
-                "topk_total": len(docs),
-                "topk_local": topk_local,
-                "topk_web": topk_web,
-                "topk_chunk_ids": ids,
-                "evidence": evidence,
-                "retrieval_rounds": rounds,
-                "retrieval_verdict": judge_meta.get("verdict") or "",
-                "retry_recovered": bool(
-                    rounds > 1 and judge_meta.get("verdict") == "sufficient"),
-                "retrieval_queries": [
-                    h.get("query") for h in (final.get("retrieval_history") or [])
-                    if isinstance(h, dict) and h.get("query")
-                ],
-                "usage": _json_native(sub_usage),
-                "stage_timings": stage_ms,
-            })
+            collector.append(_build_sub_outcome(
+                final, question=question, sid=sid, sub_usage=sub_usage,
+                stage_ms=stage_ms, capture=bool(_CAPTURE_EVIDENCE.get())))
         # 结构化配图（含图注）交给收集器，随 final 事件与存档下发（M5）。
         # 不再以「[配图 N 张：url…]」文本附在答案尾部 —— 那种写法会逼主 agent
         # 把裸 URL 抄进回复，图注也在路上丢了；白名单过滤在上游 RAG 侧已完成

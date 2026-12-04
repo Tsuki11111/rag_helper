@@ -583,6 +583,14 @@ def _check_subagent_images_channel() -> list:
                 f"会话存档没带配图：{(saved[-1].get('images') if saved else None)!r}")
         if relayed and any("[配图" in t for t in relayed):
             problems.append("喂给主 agent 的文本里仍有「[配图」—— 文本通道没退役干净")
+        # 两次派发应各留一条子图结局（run_main_agent 的 sub_outcomes 收集器接线）
+        subs = result.get("sub_outcomes") or []
+        if len(subs) != 2:
+            problems.append(f"两次派发应各记一条子图结局，实为 {len(subs)} 条")
+        elif len({s.get("rag_session_id") for s in subs}) != 2:
+            problems.append("两条子图结局没有各自的 rag_session_id")
+        elif any(not s.get("rag_query") for s in subs):
+            problems.append("子图结局缺 rag_query")
     except Exception as e:
         problems.append(f"跑配图通道时抛异常：{type(e).__name__}: {e}")
     finally:
@@ -809,6 +817,186 @@ def _check_tone_guide_wired() -> list:
             problems.append(f"answer_out 渲染后未注入：{marker}")
     return problems
 
+def _check_rag_task_outcome_shape() -> list:
+    """
+    离线自测：`_rag_task` 写进 `_SUB_OUTCOMES` 的结局字段（16 键口径）
+
+    打桩子图返回一份「富」final：两条本地 + 一条联网的 reranked_docs、带重复项的
+    evidence_docs、检索循环元数据。守三件事：
+    1. 结局恰好 16 个键，且 topk 计数、chunk_id 字符串化去重、重试恢复口径、
+       检索历史过滤（非 dict 与空 query 丢弃）都对；
+    2. `capture=False` 时不采集证据正文，`capture=True` 时带正文并按来源去重；
+    3. 一次 `_rag_task` 只往收集器 append 一条。
+
+    :return: 问题描述列表，空表示通过
+    """
+    final = {
+        "answer": "打桩答案",
+        "images": [],
+        "web_only": False,
+        "need_confirm": False,
+        "clarify": {},
+        "reranked_docs": [
+            {"source": "local", "chunk_id": 11, "text": "本地一"},
+            {"source": "local", "chunk_id": "12", "text": "本地二"},
+            {"source": "web", "url": "http://x/1"},
+        ],
+        "evidence_docs": [
+            {"source": "local", "chunk_id": 11, "text": "本地一"},
+            {"source": "local", "chunk_id": 11, "text": "本地一"},   # 重复项要去掉
+            {"source": "web", "url": "http://x/1", "title": "网页"},
+        ],
+        "retrieval_round": 2,
+        "retrieval_judge": {"verdict": "sufficient"},
+        "retrieval_history": [
+            {"query": "第一轮"}, {"query": ""}, "非字典", {"query": "第二轮"},
+        ],
+        "answer_mode": "direct",
+    }
+
+    class _FakeSubApp:
+        def invoke(self, state, *a, **k):
+            return dict(final)
+
+    expect_keys = {
+        "outcome", "web_only", "rag_query", "answer_mode", "rag_session_id",
+        "topk_total", "topk_local", "topk_web", "topk_chunk_ids", "evidence",
+        "retrieval_rounds", "retrieval_verdict", "retry_recovered",
+        "retrieval_queries", "usage", "stage_timings",
+    }
+    expect_values = {
+        "outcome": "answered",
+        "web_only": False,
+        "rag_query": "烫金膜盒怎么装",
+        "answer_mode": "direct",
+        "topk_total": 3,
+        "topk_local": 2,
+        "topk_web": 1,
+        "topk_chunk_ids": ["11", "12"],
+        "retrieval_rounds": 2,
+        "retrieval_verdict": "sufficient",
+        "retry_recovered": True,
+        "retrieval_queries": ["第一轮", "第二轮"],
+    }
+
+    problems = []
+    real_sub = _ma.get_subagent_app
+    _ma.get_subagent_app = lambda: _FakeSubApp()
+    try:
+        for capture in (False, True):
+            bucket: list = []
+            tok_out = _SUB_OUTCOMES.set(bucket)
+            tok_cap = _CAPTURE_EVIDENCE.set(capture)
+            try:
+                out = _rag_task({"messages": [HumanMessage(content="烫金膜盒怎么装")]})
+            finally:
+                _SUB_OUTCOMES.reset(tok_out)
+                _CAPTURE_EVIDENCE.reset(tok_cap)
+            if not out.get("messages"):
+                problems.append("_rag_task 没有返回 messages")
+            if len(bucket) != 1:
+                problems.append(
+                    f"capture={capture} 时收集器应恰好 1 条，实为 {len(bucket)} 条")
+                continue
+            got = bucket[0]
+            if set(got) != expect_keys:
+                problems.append(
+                    f"结局键集不对：多 {sorted(set(got) - expect_keys)}，"
+                    f"少 {sorted(expect_keys - set(got))}")
+                continue
+            for key, want in expect_values.items():
+                if got.get(key) != want:
+                    problems.append(
+                        f"结局字段 {key} 不对：期望 {want!r}，实得 {got.get(key)!r}")
+            if not str(got.get("rag_session_id") or "").startswith("rag_sub_"):
+                problems.append(f"rag_session_id 不是子图会话：{got.get('rag_session_id')!r}")
+            if not isinstance(got.get("usage"), dict) or "calls" not in got["usage"]:
+                problems.append(f"usage 不是累计汇总：{got.get('usage')!r}")
+            if not isinstance(got.get("stage_timings"), dict):
+                problems.append(f"stage_timings 不是 dict：{got.get('stage_timings')!r}")
+            evidence = got.get("evidence") or []
+            if capture:
+                if len(evidence) != 2:
+                    problems.append(
+                        f"capture=True 时证据应按来源去重为 2 条，实为 {len(evidence)}")
+                elif not evidence[0].get("text"):
+                    problems.append(f"证据没带正文：{evidence[0]!r}")
+            elif evidence:
+                problems.append(f"capture=False 时不该采集证据：{evidence!r}")
+    except Exception as e:
+        problems.append(f"跑 _rag_task 结局采集时抛异常：{type(e).__name__}: {e}")
+    finally:
+        _ma.get_subagent_app = real_sub
+    return problems
+
+
+def _check_invoke_rag_subgraph_accounting() -> list:
+    """
+    离线自测：`_invoke_rag_subgraph` 的两种记账路径与节点归因
+
+    守三件事：
+    1. 没有父累加器（CLI/单测直调）：临时开独立账，子图里记的一笔体现在返回值里；
+    2. 有父累加器（正常问答轮）：走 mark/since，父账本累计、返回值只给本次差值；
+    3. 两种路径都把 node 归因成 `rag_subagent`，跑完还原。
+
+    不碰 Mongo：fake 子图直接往累计器对象加一笔，不经过 record()（那会写账本）。
+
+    :return: 问题描述列表，空表示通过
+    """
+    from app.core.request_context import current_context
+    from app.core.usage_tracker import UsageAccumulator
+
+    problems = []
+    seen_node: dict = {}
+
+    class _FakeSubApp:
+        def invoke(self, state, *a, **k):
+            seen_node["node"] = current_context().get("node")
+            stage_timing.record(sid, "node_fake", time.perf_counter())
+            acc = raw_context().get("acc")
+            acc.add({"ok": True, "prompt_tokens": 10, "completion_tokens": 5,
+                     "cost": 0.001, "node": "rag_subagent", "kind": "chat"})
+            return {"answer": "x", "images": [], "reranked_docs": []}
+
+    sid = "selftest_invoke_accounting"
+    real_sub = _ma.get_subagent_app
+    _ma.get_subagent_app = lambda: _FakeSubApp()
+    stage_timing.start(sid)
+    try:
+        # ① 无父累加器：独立账
+        final, stage_ms, usage = _invoke_rag_subgraph({"original_query": "x"}, sid)
+        if final.get("answer") != "x":
+            problems.append(f"没把子图结果原样返回：{final!r}")
+        if usage.get("calls") != 1:
+            problems.append(f"独立账的本次调用数应为 1，实为 {usage.get('calls')!r}")
+        if seen_node.get("node") != "rag_subagent":
+            problems.append(f"独立账路径的节点归因不对：{seen_node.get('node')!r}")
+        if "node_fake" not in (stage_ms or {}):
+            problems.append(f"阶段快照没有带回来：{stage_ms!r}")
+
+        # ② 有父累加器：差值记账，父账本要累计
+        parent = UsageAccumulator()
+        token = bind_context(acc=parent)
+        try:
+            _, _, delta = _invoke_rag_subgraph({"original_query": "y"}, sid)
+        finally:
+            reset_context(token)
+        if seen_node.get("node") != "rag_subagent":
+            problems.append(f"父账路径的节点归因不对：{seen_node.get('node')!r}")
+        if parent.calls != 1:
+            problems.append(f"父账本应累计 1 次调用，实为 {parent.calls}")
+        if delta.get("calls") != 1:
+            problems.append(f"差值账应为 1 次调用，实为 {delta.get('calls')!r}")
+        if current_context().get("node"):
+            problems.append(f"跑完后 node 归因没还原：{current_context().get('node')!r}")
+    except Exception as e:
+        problems.append(f"跑记账路径时抛异常：{type(e).__name__}: {e}")
+    finally:
+        _ma.get_subagent_app = real_sub
+        stage_timing.clear(sid)
+    return problems
+
+
 PURE_CHECKS = [
     ("_check_history_product_context", _check_history_product_context),
     ("_check_fact_ledger", _check_fact_ledger),
@@ -825,6 +1013,8 @@ PURE_CHECKS = [
     ("_check_reply_image_reconcile", _check_reply_image_reconcile),
     ("_check_reply_product_reconcile", _check_reply_product_reconcile),
     ("_check_tone_guide_wired", _check_tone_guide_wired),
+    ("_check_rag_task_outcome_shape", _check_rag_task_outcome_shape),
+    ("_check_invoke_rag_subgraph_accounting", _check_invoke_rag_subgraph_accounting),
 ]
 
 MONGO_CHECKS = [
