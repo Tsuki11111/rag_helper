@@ -5,7 +5,6 @@ import base64
 import urllib.parse
 from pathlib import Path
 from typing import Dict, List, Tuple
-from collections import deque
 
 # MinIO相关依赖
 from minio import Minio
@@ -32,8 +31,6 @@ from app.conf.lm_config import lm_config
 from app.core.error_policy import degrade
 from app.core.retry import invoke_with_retry
 from app.core.logger import logger
-# api访问限速工具
-from app.utils.rate_limit_utils import apply_api_rate_limit
 # 图片价值过滤：步骤序号/装饰性数字徽标不进入知识库
 from app.utils.image_filter_utils import (
     image_dimensions,
@@ -151,7 +148,6 @@ def step3_generate_summary(targets, stem):
     """
     function_name = sys._getframe().f_code.co_name
     summaries = {}
-    request_times = deque()
     for image_file, img_path, context_data in targets:
         # 尺寸是确定性信号：HAK 180 的步骤徽标只有 46~62px，真实插图 273px+。
         # 小图直接跳过视觉模型与上传，避免「描述 → 进切片 → 被图卡引用」这条链
@@ -163,8 +159,6 @@ def step3_generate_summary(targets, stem):
                 f"（{dims[0]}x{dims[1]}，{size}B）：{image_file}")
             summaries[image_file] = ""
             continue
-        # 为了快速测试所以先不进行限速
-        # apply_api_rate_limit(request_times=request_times, max_requests=10)
         vm_model = get_llm_client(model=lm_config.lv_model)
         # 必须传当前这张图的上下文元组，之前误传了整个 targets 列表，
         # 导致提示词里塞的是元组的字符串形式、且每张图都用同一份，图片描述完全脱离文档语义
