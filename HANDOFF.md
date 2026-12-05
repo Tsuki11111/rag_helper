@@ -5147,6 +5147,33 @@ Markdown 标题解析与切片（带章节路径 / 父子标题 / 进度上报�
 2026-12-05 在 dev-infra 真实环境补跑冒烟（两轮问答 + 多轮追问 + 护栏/敏感分支 +
 `query_runs`/`llm_usage` 落库核对）全部通过，详见 `docs/readability-review.md` 末段。
 
+### 3.135 全栈联合测试（ItsMyGo ↔ rag_helper，2026-12-05）
+
+**环境**：dev-infra 容器（mongo / redis / minio / etcd / milvus / mysql / rabbitmq）。
+本机原有的原生 MySQL 服务（`D:\mysql-8.0.34-winx64`，占用 3306）已由用户停掉，改由容器
+`mysql` 提供（卷里的 `its_mygo` / `its_mygo_test` 均在）；8080 被本机 Tomcat 9 占用
+（别的项目，未动），ItsMyGo 后端本次以 `--server.port=8081` 启动。
+
+**结果**：
+
+1. **rag_helper**：`pytest -q` **191 passed / 0 skipped**（22 条依赖门控用例全部真跑）；
+   `app.core.regression` **49 通过 / 0 跳过 / 0 失败**。
+2. **ItsMyGo**：前端 `vitest --run` 67 passed（9 文件）；后端 `./mvnw test`
+   **410 用例全过**（0 失败 / 0 错误 / 0 跳过，BUILD SUCCESS）。
+3. **联合链路**：起 rag_helper gRPC（8003）+ ItsMyGo 后端（8081），注册临时用户走
+   `POST /api/agent/converse` 问「Brother HAK 180 烫金机怎么安装烫金膜盒？」——
+   SSE 依次收到 start / trace / final / done，`done.reason=final`、无 error，
+   答案含完整安装步骤与 8 张配图（`webOnly=false`）；rag_helper 侧 `query_runs`
+   outcome=answered、sub_outcomes 15 键（落库形态）、topk_local=10 / topk_web=2，
+   `llm_usage` 10 条、`chat_message` 2 条，run_id 与 Java 的 runId 对得上。
+4. **测试数据已清理**：ItsMyGo `users` 1 + `agent_sessions` 1；rag_helper
+   chat_message 2 / query_runs 1 / llm_usage 10 / Redis 锚点 1；8003 与 8081 均已释放。
+
+**发现（ItsMyGo 仓库，本次未改）**：`scripts/dev-joint.mjs` 的 rag-import 仍指向改名前的
+`app.import_process.api.file_import_service`（本仓库已无此模块，当前入口是
+`app.entrypoints.import_http`），`npm run dev:joint` 起动 rag-import 会失败；需 ItsMyGo
+侧同步路径。
+
 ## 4. 已知陷阱（踩过的坑，务必注意）
 
 
