@@ -92,28 +92,26 @@ def _check_report_tool_on_main_agent() -> list:
     return problems
 
 def _check_policy_tool_wired() -> list:
-    """回归：平台政策子智能体已接线，且提示词要求引用政策章节。"""
+    """回归：平台政策工具已直连主 agent，提示词要求引用政策章节。"""
     problems: list = []
-    if search_platform_policy not in POLICY_SUBAGENT.get("tools", []):
-        problems.append("search_platform_policy 没挂到 policy-agent tools")
+    if search_platform_policy not in MAIN_AGENT_TOOLS:
+        problems.append("search_platform_policy 没挂到主 agent tools")
     prompt = load_prompt("main_agent")
-    if "policy-agent" not in prompt:
-        problems.append("提示词没写 policy-agent 的使用规则")
+    if "search_platform_policy" not in prompt:
+        problems.append("提示词没写 search_platform_policy 的使用规则")
+    if "policy-agent" in prompt:
+        problems.append("提示词仍引用 policy-agent 子代理")
     if "不要先查订单" not in prompt:
         problems.append("提示词没说明规则问题不要先查订单")
-    if _TRACE_SUBAGENT_NAMES.get("policy-agent") != "平台政策智能体":
-        problems.append("执行过程没配置平台政策智能体名字")
+    if _TRACE_TOOL_LABELS.get("search_platform_policy") != "检索平台政策":
+        problems.append("执行过程没配置检索平台政策的文案")
     return problems
 
 def _check_prompt_assets_externalized() -> list:
-    """回归：subagent 的 description / system prompt 统一从 prompts/ 读取。"""
+    """回归：保留的 subagent 的 description / system prompt 统一从 prompts/ 读取。"""
     problems = []
     pairs = [
         (RAG_SUBAGENT, "description", "product_kb_description"),
-        (PRODUCT_GUIDE_SUBAGENT, "description", "product_guide_description"),
-        (PRODUCT_GUIDE_SUBAGENT, "system_prompt", "product_guide_system"),
-        (POLICY_SUBAGENT, "description", "policy_agent_description"),
-        (POLICY_SUBAGENT, "system_prompt", "policy_agent_system"),
         (ORDER_SUBAGENT, "description", "order_service_description"),
         (ORDER_SUBAGENT, "system_prompt", "order_service_system"),
     ]
@@ -126,16 +124,55 @@ def _check_prompt_assets_externalized() -> list:
     return problems
 
 def _check_profile_tool_wired() -> list:
-    """回归：画像工具挂到商品导购子智能体，提示词要求先读画像。"""
+    """回归：画像工具已直连主 agent，提示词要求先读画像。"""
     problems: list = []
-    tool_names = {getattr(t, "__name__", "") for t in PRODUCT_GUIDE_SUBAGENT.get("tools", [])}
+    tool_names = {getattr(t, "__name__", "") for t in MAIN_AGENT_TOOLS}
     if "get_user_profile" not in tool_names:
-        problems.append("get_user_profile 没挂到 product-guide tools")
-    prompt = PRODUCT_GUIDE_SUBAGENT.get("system_prompt", "")
+        problems.append("get_user_profile 没挂到主 agent tools")
+    prompt = load_prompt("main_agent")
     if "get_user_profile" not in prompt:
-        problems.append("导购提示词没要求先读用户画像")
+        problems.append("主 agent 提示词没要求先读用户画像")
     if _TRACE_TOOL_LABELS.get("get_user_profile") != "读取用户偏好":
         problems.append("执行过程没配置读取用户偏好的文案")
+    return problems
+
+def _check_guide_tools_wired() -> list:
+    """回归：商品导购工具已直连主 agent，提示词不再派发 product-guide。"""
+    problems: list = []
+    tool_names = {getattr(t, "__name__", "") for t in MAIN_AGENT_TOOLS}
+    for name in ("get_user_profile", "search_products",
+                 "semantic_search_products", "list_categories"):
+        if name not in tool_names:
+            problems.append(f"{name} 没挂到主 agent tools")
+    prompt = load_prompt("main_agent")
+    if "product-guide" in prompt:
+        problems.append("提示词仍引用 product-guide 子代理")
+    for name in ("search_products", "semantic_search_products", "list_categories"):
+        if name not in prompt:
+            problems.append(f"提示词没写 {name} 的使用规则")
+    for name, label in (("search_products", "查询在售商品"),
+                        ("semantic_search_products", "语义检索商品"),
+                        ("list_categories", "查询商品分类")):
+        if _TRACE_TOOL_LABELS.get(name) != label:
+            problems.append(f"执行过程没配置 {label} 的文案")
+    return problems
+
+def _check_subagent_registry_1_plus_2() -> list:
+    """回归：只注册 product-kb / order-service 两个 subagent，导购与政策不再占一层。"""
+    problems: list = []
+    captured: dict = {}
+    real = _ma.create_deep_agent
+    _ma.create_deep_agent = lambda **kwargs: captured.update(kwargs) or object()
+    try:
+        build_main_agent()
+    except Exception as e:
+        problems.append(f"构建主 agent 失败：{type(e).__name__}: {e}")
+        return problems
+    finally:
+        _ma.create_deep_agent = real
+    names = [s.get("name") for s in captured.get("subagents") or []]
+    if names != ["product-kb", "order-service"]:
+        problems.append(f"subagent 注册表应为 product-kb/order-service，实得 {names}")
     return problems
 
 def _check_tone_faq_wired() -> list:
@@ -1180,6 +1217,8 @@ PURE_CHECKS = [
     ("_check_policy_tool_wired", _check_policy_tool_wired),
     ("_check_prompt_assets_externalized", _check_prompt_assets_externalized),
     ("_check_profile_tool_wired", _check_profile_tool_wired),
+    ("_check_guide_tools_wired", _check_guide_tools_wired),
+    ("_check_subagent_registry_1_plus_2", _check_subagent_registry_1_plus_2),
     ("_check_tone_faq_wired", _check_tone_faq_wired),
     ("_check_self_intro_capabilities", _check_self_intro_capabilities),
     ("_check_stream_delta_events", _check_stream_delta_events),

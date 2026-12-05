@@ -59,11 +59,12 @@
 
 ### 2.3 已交付的能力矩阵
 
-| subagent | 能力 | 关键约束 |
+| 能力域 | 能力 | 关键约束 |
 |---|---|---|
-| `product-kb` | 检索图作答：五路召回（向量 / HyDE / BM25 / 图谱 / 联网）→ RRF → 重排 → 充分性判定 →（不足则改写再检索，最多 2 轮）→ 生成；答案带「图 N」配图引用 | 只对已导入文档作答；无证据时兜底拒答，不许编造 |
-| `product-guide` | 关键词 / 分类 / 价格搜索商品目录；关键词不足时自动语义检索；返回商品卡（价格、库存、销量、评分、店铺、SKU） | 商品卡按最终回复引用裁剪，不挂中间候选 |
-| `order-service` | 查订单与物流摘要；列出收货地址；准备下单 / 退款 / 催发货 / 催退款草稿 | **只 prepare 不执行**；订单视图不含收货人/电话/地址；只能看当前用户 |
+| `product-kb`（subagent） | 检索图作答：五路召回（向量 / HyDE / BM25 / 图谱 / 联网）→ RRF → 重排 → 充分性判定 →（不足则改写再检索，最多 2 轮）→ 生成；答案带「图 N」配图引用 | 只对已导入文档作答；无证据时兜底拒答，不许编造 |
+| `product-guide`（主 Agent 直连工具） | 关键词 / 分类 / 价格搜索商品目录；关键词不足时自动语义检索；返回商品卡（价格、库存、销量、评分、店铺、SKU） | 商品卡按最终回复引用裁剪，不挂中间候选 |
+| `order-service`（subagent） | 查订单与物流摘要；列出收货地址；准备下单 / 退款 / 催发货 / 催退款草稿 | **只 prepare 不执行**；订单视图不含收货人/电话/地址；只能看当前用户 |
+| 平台政策（`search_platform_policy`，主 Agent 直连工具） | 政策章节原文检索（用户协议 / 隐私 / 退换货 / 商家规范），返回标题、章节、版本与命中原文 | 只引用命中原文，不解释未命中的条款，不扩大承诺 |
 
 ### 2.4 会话与多用户
 
@@ -313,6 +314,7 @@ ItsMyGo 于 2026-12-05 整体删除智能推广：登录触发、评分推荐、
 - 检索工具 `search_platform_policy(query, top_k=3)`：单路稠密检索，返回
   「政策标题 / 章节 / 版本 / 原文片段」，阈值与降级策略对齐 `search_tone_faq`；
 - 新增子智能体 `policy-agent` 承载该工具，主 agent 按 `task` 委派政策问题。
+  （2026-12-05 更新：`policy-agent` 已拍平为主 agent 直连工具 `search_platform_policy`，D44。）
 
 **管理端**：知识库页面改为单页 + 分知识库页内切换（产品文档知识库 / 平台政策库），
 平台政策库可按政策查看章节，并可选择目标政策上传新的 Markdown 覆盖原文；上传后
@@ -339,7 +341,8 @@ MySQL 立即生效，向量由导入服务异步重建。本期不做政策在�
   缓存异常回退实时计算；无订单/足迹/收藏 = 冷启动。
 
 **导购接入**：
-- 新工具 `get_user_profile()` 挂 `product-guide` 子智能体（不挂主 agent）；
+- 新工具 `get_user_profile()`（2026-12-05 起与其余导购工具一起挂主 agent；
+  原 `product-guide` 子智能体已拍平）；
   先读画像，再按品类/品牌/价格带筛选商品；冷启动或画像不可用时继续问预算/用途；
 - 工具只把聚合结论给模型，回复用户时不复述累计消费金额或订单明细。
 
@@ -790,6 +793,9 @@ subagent description。
 **目标**：`product-kb` / `product-guide` / `order-service` / `policy-agent` 使用同一套
 分层目录，降低 `main_agent.py` 与共享 `app/agent/tools` 的耦合。
 
+> 2026-12-05 更新：其中 `product-guide` / `policy-agent` 已拍平为主 agent 直连工具域，
+> 不再注册 subagent；目录骨架保留（D44）。
+
 **统一骨架**：
 
 ```text
@@ -1135,7 +1141,7 @@ CI 起 Milvus 容器（Milvus 集成用例在 CI 自动 SKIP）。
 |---|---|
 | 产品 / 商品 | **产品** = 文档描述的产品主体（`item_name`）；**商品** = 平台商品目录里的条目（ProductCard） |
 | `item_name` | 产品主体标识；变量名与集合名（`ITEM_NAME_COLLECTION`）保持不变 |
-| subagent | 主 agent 下的四个子智能体：`product-kb` / `product-guide` / `order-service` / `policy-agent` |
+| subagent | 主 agent 下的**两个**子智能体：`product-kb` / `order-service`；导购（product-guide）与平台政策（policy-agent）自 2026-12-05 起是主 agent 直连工具域，不再注册 subagent |
 | `session_id` / `run_id` / `trace_id` | 会话 / 一轮问答 / 一次可归因调用链；`run_id` 同时是暂停令牌与检查点 thread |
 | `outcome` | 一轮问答的六档结局（含 `waiting_user` 等），用于运行记录与报表 |
 | M / P / E 编号 | `M0–M13` 里程碑；`P0–P5` 评估阶段；`E1–E6` 评估环节 |

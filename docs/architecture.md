@@ -38,17 +38,18 @@ requirements 为准；本文与 implementation 冲突时以实现侧（implement
 
 询问入口（HTTP/SSE + gRPC，同源）
   └─ 主 agent（deepagents，唯一对用户说话的「嘴」）
+       ├─ 直连工具：商品导购（4 工具）/ 平台政策（1 工具）/ 表单 / 消费报告 / 话术
        ├─ subagent product-kb    ← 检索图（LangGraph，五路召回 / RRF / 重排 / 有界循环）
-       ├─ subagent product-guide ← 商品目录：关键词 / 分类 / 价格 / 语义检索
-       ├─ subagent order-service ← 订单 / 物流 / 地址 / 下单·退款·催办草稿
-       └─ subagent policy-agent ← 平台政策 / 售后规则 / 客服话术
+       └─ subagent order-service ← 订单 / 物流 / 地址 / 下单·退款·催办草稿
 ```
 
 - **主 agent 是唯一「嘴」**：用户可见的问题与澄清都由主 agent 出口；subagent 只干活、只回结果。
   这是「RAG 无状态化」的根据，也是防「两张嘴打架」的红线（D3）。
 - **检索图是固定 DAG**，唯一有循环的地方是 `node_rerank` 之后的有界自纠正（见 §5、D8）。
-- **两种 subagent 形态并存**：检索图用 `CompiledSubAgent`（已编译的图），
-  订单/导购/政策用 deepagents 的声明式 `SubAgent`（tools + system_prompt）。
+- **两种 subagent 形态并存，但只保留两个 subagent**：检索图用 `CompiledSubAgent`（已编译的图），
+  订单域用 deepagents 的声明式 `SubAgent`（tools + system_prompt）。商品导购（4 个工具）与
+  平台政策（1 个工具）上下文强依赖本轮对话、工具少，2026-12-05 起拍平为主 agent 直连工具
+  （D44）；避免为几次工具调用多套一层 subagent 和一次串行 LLM。
 
 ### 1.2 三条边界与部署形态
 
@@ -236,7 +237,7 @@ agent 工具 prepare（只生成草稿，不执行） → Java 落 agent_actions
 
 ---
 
-## 6. 决策记录（D1–D43）
+## 6. 决策记录（D1–D44）
 
 > 原 `docs/decisions-evolution.md` 已并入本节。现状备注截至 2026-11-05。
 
@@ -258,7 +259,7 @@ agent 工具 prepare（只生成草稿，不执行） → Java 落 agent_actions
 | D14 | 消费报告由 Java 聚合（不调模型），agent 只做摘要 | 金额/排名必须可核对，模型只负责组织语言，避免算错钱 | 2026-11-07；agent 工具 `get_consumption_report` 调内部只读接口 |
 | D11 | 会话内表单：`forms` 走结构化事件通道，回传走 `ConverseRequest.form_result`（方案 A） | 表单无法可靠塞进文本；回传复用 Converse 的票据/限流/审计；服务端按 form_type 直接调工具，避免模型猜参数 | 2026-11-07 评审通过并双端落地；首批 `refund_reason` |
 | D16 | 平台政策用「MySQL 章节原文为准 + Milvus 章节向量召回」的混合方案 | 政策回答必须可引用、可版本化，纯向量会漏条款、混版本；纯 DB 又接不住口语化提问。章节入库保留原文与结构，向量只负责召回，LLM 不直接解释未命中的条款 | 2026-11-10 开工；`platform_policy` / `platform_policy_section` + `kb_platform_policy` |
-| D17 | 用户画像由 Java 实时聚合 + Redis 缓存，作为导购工具的信号 | 画像事实（品类/品牌/价格带）必须来自真实订单与足迹，不能靠 LLM 编；实时聚合避免维护画像表与埋点；缓存 30 分钟兼顾新鲜度与查询成本；导购工具只拿聚合结论，不暴露订单号/地址/聊天原文 | 2026-11-12；`GET /internal/agent/profile` + `get_user_profile`（product-guide）；推广画像权重已随 2026-12-05 智能推广移除 |
+| D17 | 用户画像由 Java 实时聚合 + Redis 缓存，作为导购工具的信号 | 画像事实（品类/品牌/价格带）必须来自真实订单与足迹，不能靠 LLM 编；实时聚合避免维护画像表与埋点；缓存 30 分钟兼顾新鲜度与查询成本；导购工具只拿聚合结论，不暴露订单号/地址/聊天原文 | 2026-11-12；`GET /internal/agent/profile` + `get_user_profile`（2026-12-05 起直连主 agent；原 product-guide 子 agent 已拍平）；推广画像权重已随 2026-12-05 智能推广移除 |
 | D18 | 嵌入升级 `qwen3.7-text-embedding`（1536，dense + sparse）；`kb_chunks` 混合检索，其他集合仍 dense-only | 评测 hit 94.1% 但 MRR 仅 0.578，精确型号/故障码常被语义召回稀释；稀疏向量补词面命中，dense 保语义与降级。只在切片集合引入 sparse，产品名/政策/话术仍单路稠密，避免为统一而增加无收益的复杂度 | 2026-11-15 落地；旧数据全量清空重建，导入/检索/回退均有回归。2026-11-17 集合迁到 `kb_chunks_v2`（见 D22），dense+sparse 混合检索构成不变 |
 | D19 | 检索加第五路**应用层 BM25**，作为 `node_rrf` 的一路按权重融合（默认 0.2），不单独成第三层等权 RRF | 语义召回对型号/章节词不敏感，sparse 又容易把 `目录`/`重要事项` 顶上来；BM25 补精确词面，但只做低权重一路，避免重复放大词法偏差。610 条切片内存索引，300 秒缓存，不改 Milvus schema、不重新 embedding | 2026-11-15 落地；BM25 24 条 MRR 0.3843→0.5245，但产品名识别仍由 LLM 从目录猜，需 D20 |
 | D20 | **认产品与找证据分层**：产品名/别名/型号/部件走产品目录 BM25 + 规则实体链接；证据检索走 dense/HyDE，切片 BM25 只做低权重补充 | `step_3` 从标准名 catalog 里选产品，用户没提产品时也会硬凑；同一零上下文问题两次运行一次认出 HAK180、一次认不出。实体链接是低频强区分度匹配，适合 BM25 + 别名/型号/部件词典；长文档证据适合语义检索。产品目录单列 `product_catalog.json`，可审计、可回归 | 2026-11-16 落地；`step_3` 只改写，`resolve_product` 返回 confirmed/candidates/none；缺规格先问全幅/半幅。2026-11-17 补**同手册多型号归一**：catalog 用 `manual_id` + `model_names`，HL-3040CN/HL-3070CW 共用一本手册，回答默认通用、只按证据说差异 |
@@ -278,13 +279,14 @@ agent 工具 prepare（只生成草稿，不执行） → Java 落 agent_actions
 | D34 | **章节路径在切分层生成 `heading_path`，`parent_title` / `chunk_key` 保持原语义** | 当前 `parent_title` 是章节分组键，被 `(file_title,parent_title)` 回查和 `chunk_key` 依赖；直接改成“父标题”会让章节扩展错组、全部切片换 key、gold 失效。单独的 `heading_path` 只用于 `section_path` 展示，既不改变检索过滤，也不改变身份；缺失时回退旧公式，兼容旧数据 | 2026-11-19 落地；`node_document_split` 标题栈、`chunk_identity.build_chunk_fields` 优先 `heading_path`；现有集合需重新导入或按源 Markdown 回填后才看到新路径；回归 `_check_heading_path` / `_check_chunk_identity` |
 | D35 | **生成策略按问题类型路由，core 幻觉作主口径**：确定性规则把问题分为 steps / descriptive / fact / general，`answer_out.prompt` 注入对应约束；judge 报告把 core 放在严格 any-claim 前 | 同一套 prompt 对步骤类（容易补前置条件/排错分支）、事实类（容易套同系列参数）、描述类（容易补外观/场景）无法同时收紧；确定性分类零额外调用、可测试。core claim 更接近“答错关键事实”的用户风险，strict any-claim 会被长答案和外观细节淹没；两者都保留，core 主看、strict 辅助 | 2026-11-21 落地；`node_answer_output.classify_answer_mode` / `ANSWER_MODE_RULES`、`query_graph_default_state.answer_mode`、judge 报告与 CLI；回归 `_check_answer_mode_classification`；效果见 HANDOFF §3.109 |
 | D36 | **所有提示词资产统一放根目录 `prompts/*.prompt`**，代码通过 `load_prompt` 读取；subagent 的 description/system prompt、answer_out/rewrite/judge 的 system prompt 全部外置 | 提示词散落在 `main_agent.py` 与节点代码里时，改文案要改代码、review 看不到 diff 的全貌，也无法统一做指纹/注入检查。根目录 `prompts/` 已是既有约定，保持扁平命名即可；工具 docstring 是 LangChain schema 的一部分，仍留在工具旁。迁移只搬文本、不改行为，逐份按去空白字符比对 | 2026-11-22 落地；新增 10 个 `.prompt`；`_check_prompt_assets_externalized`、judge/answer_out/rewrite 的来源断言；requirements 2.34 |
-| D37 | **四个 subagent 统一 `agent/api/application/domain/infrastructure` 骨架，配置统一放 `app/conf`**：声明式 agent 用 Service + Protocol 端口 + 构造注入；图型 agent 的图/节点放 application，state 放 domain | `main_agent.py` 同时持有四份配置，共享 `app/agent/tools` 又混入各 agent 的专用工具，导致耦合和职责不清。统一骨架让每个 agent 自包含、工具适配与业务服务分离；可调项集中在 `app/conf`，避免每个 agent 再建一份 `config/` 造成配置分散。但 Python 不搬 Java 的 getter/setter/Factory 样板，图节点仍保留函数形态（LangGraph 直接调用） | 2026-11-22 落地；四份 agent.py + api/tools + application/domain/infrastructure；导购配置收敛到 `app/conf/product_guide_config.py`，agent 内 `config/` 目录已删除；`_rag_task` 因依赖 runtime ContextVar 暂留 `runtime/main_agent.py`；回归全绿 |
+| D37 | **四个 subagent 统一 `agent/api/application/domain/infrastructure` 骨架，配置统一放 `app/conf`**：声明式 agent 用 Service + Protocol 端口 + 构造注入；图型 agent 的图/节点放 application，state 放 domain | `main_agent.py` 同时持有四份配置，共享 `app/agent/tools` 又混入各 agent 的专用工具，导致耦合和职责不清。统一骨架让每个 agent 自包含、工具适配与业务服务分离；可调项集中在 `app/conf`，避免每个 agent 再建一份 `config/` 造成配置分散。但 Python 不搬 Java 的 getter/setter/Factory 样板，图节点仍保留函数形态（LangGraph 直接调用） | 2026-11-22 落地；四份 agent.py + api/tools + application/domain/infrastructure；导购配置收敛到 `app/conf/product_guide_config.py`，agent 内 `config/` 目录已删除；`_rag_task` 因依赖 runtime ContextVar 暂留 `runtime/main_agent.py`；回归全绿；2026-12-05 起 product-guide / policy-agent 只作为主 agent 直连工具域，目录骨架保留（D44）。 |
 | D38 | **认证之后补授权边界：路径只允许安全 basename、HTTP 会话按 `user_id` 归属、管理端写接口要求 admin** | `current_tenant` 原先只认证不授权；上传文件名与 `file_title` 直接拼路径；HTTP 会话统一落 `"local"`。单机演示时被掩盖，一旦有多把密钥或端口暴露，就是任意文件写/删与跨用户读。做法是收边界而不改业务：路径统一 `resolve()` + `is_relative_to(OUTPUT_DIR)`；`verify_key` 返回 Mongo `_id` 作为 HTTP `user_id`；admin 跨用户、viewer 只看自己；MinIO 端口默认回环、默认口令告警；Dockerfile 补 `scripts/` | 2026-11-22 落地；`safe_filename` / `validate_file_title` / `require_admin` / 会话 user_id 选择；回归新增 7 条；MinIO 匿名只读与 gRPC 身份绑定留后续跨仓改造 |
 | D39 | **批次 2 正确性边界：子图记账用父累加器快照、导入先 upsert 后删陈旧 `chunk_key`、Java 目录上限固定 100、终稿只取本轮新增消息** | 子图嵌套 `usage_context` 会换 acc，导致最贵的 RAG 成本从整轮账本消失；导入先删后插在失败时丢整篇旧数据；Java `listAll` 实际 clamp 100，Python 按 200 判断截断会误拦合法下单；`_last_reply` 从完整 state 取会把历史回答当本轮终稿。做法都是收正确性边界，不改图拓扑/契约：父 acc 打快照算差值、`chunk_key` 主键 upsert 后删 stale、目录上限进 `app/conf/order_service_config.py`、终稿按输入消息数切片 | 2026-11-22 落地；`UsageAccumulator.mark/since`、`step_3_collect_old_keys`/`step_5_delete_stale_chunks`、`order_service_config.catalog_page_limit`、`_last_reply(since=)`；token 级实时 delta 需跨端 reset 协议，留后续 |
 | D40 | **结构治理：共享客户端上移 `app/clients`、子智能体只依赖 domain 端口、配置集中 `app/conf`、main_agent 拆出流消费/对账/标签** | `its_mygo_client` 埋在 order_service 导致导购/主工具/导入反向 import；order/policy 的业务混在 api；25 个文件直接读环境变量；`main_agent.py` 2114 行同时承担组合根、流消费、对账、自测与 CLI。做法是按依赖方向收口：跨域适配放 `app/clients`，业务放 application，domain 只留 Protocol/DTO/rules，配置只从 `app/conf` 读，纯逻辑从 main_agent 拆出。product_kb 保持图型特例；core/utils 与 turn runner 迁移留后续 | 2026-11-22 落地；`order_query_service`/`order_action_service`、`policy_agent/domain/ports`、`order_service/domain/{ports,rules}`、`storage/service/policy/tone_faq/auth/guard_config`、`stream_consumer`/`answer_reconcile`/`trace_labels`；回归 135 通过 / 0 失败 |
 | D41 | **测试双入口：pytest 负责可收集的单元/回归/集成，`app.core.regression` 继续承接历史 `_check_*` 与项目级接线；Mongo 客户端改为懒加载** | 原生 `tests/` 只有 `_check_*`、pytest 收集 0 条；生产模块 100+ 个自测函数让文件臃肿，import 阶段还预连 Mongo，CI 无服务时被超时拖慢。做法是先把 pytest 接进依赖/CI，按 unit/regression/integration 分层；已迁移的检查从生产与 CASES 删除；真实依赖用 fixture 探测，缺服务 SKIP；Mongo 历史/去重客户端懒加载，服务启动显式预热 | 2026-11-22 落地；pytest 52 条、regression 122 条；`tests/integration/test_real_dependencies.py` 覆盖 Mongo 会话归属/Redis 任务状态/Milvus 临时集合 upsert+delete；CI 双跑；剩余 `_check_*` 随触达迁移 |
 | D42 | **继续把大体量内联自测迁到 pytest：优先 main_agent / node_answer_output / task_utils / 大客户端，迁移后从 regression 注销；剩余小型检查随触达迁移** | `_check_*` 贴着代码在项目早期是优点，但单文件堆到数百行后已经影响可读性；pytest 基建已就绪，继续保留两套重复跑没有意义。迁移只搬测试、不改业务；Mongo/Milvus 依赖用 fixture 探测，缺服务 SKIP。剩余 51 个检查分散在 30+ 个小模块，迁移收益递减，不再集中突击 | 2026-11-22 落地；main_agent 2114→1037、node_answer_output 1355→822、task_utils 980→576、order actions 630→75；pytest 125 条、regression 49 条；空 infrastructure 目录已删 |
 | D43 | **失败与缓存的语义分层：依赖不可用 ≠ 知识库无内容；缓存键带知识库版本；表单用 Redis 原子认领；降级结果不回写缓存** | 评审发现四类「静默错误」：Milvus 不可用被记成 no_match、导入后旧缓存继续命中、并发表单双提交、重排抖动被缓存 10 分钟。共同根因是**把不同失败折叠成同一个返回值**。做法是让失败形态显式化：resolver 增加 `unavailable` 状态并在 outcome 记 `error`；检索缓存键加入 `rag:kb:cache-version`（导入/撤回自增）与联网开关，空/降级结果不入缓存；表单用 Redis `SET NX` 认领、工具失败释放；语义索引把网络 IO 移出锁并做单飞 + 失败负缓存。跨仓安全项（MinIO 预签名、票据绑定）不在本次范围 | 2026-11-23 落地；新增 10 组 pytest；全量单测/回归通过 |
+| D44 | **主 agent 拓扑收敛为「1 主 + 2 子 + 2 直连工具域」**：`product-guide`（get_user_profile / search_products / semantic_search_products / list_categories）与 `policy-agent`（search_platform_policy）从 subagent 拍平为主 agent 直连工具；subagent 只保留 product-kb（检索图）与 order-service（订单 / 写操作） | 导购与政策各自只有 1~4 个工具，且强依赖本轮对话上下文；独立 subagent 会多一次串行 LLM 调用和 task 描述转述，延迟与信息损耗都不划算。product-kb 是编译好的重图，订单域有写操作与票据边界，二者继续用 subagent 做上下文/安全隔离。工具直连后仍走同一 trace 映射与商品卡 ContextVar，不改变 Java 契约 | 2026-12-05 落地；`MAIN_AGENT_TOOLS` 直接包含 `PRODUCT_GUIDE_TOOLS` + `search_platform_policy`；`subagents=[RAG_SUBAGENT, ORDER_SUBAGENT]`；回归 `_check_guide_tools_wired` / `_check_subagent_registry_1_plus_2` / `_check_policy_tool_wired`；全量 170 通过 / 22 跳过 |
 
 **三条业务红线**（做任何业务 subagent 时都成立）：
 1. LLM / RAG **永远不直接写业务库**——只能「提议动作」，由 Java 校验并执行；

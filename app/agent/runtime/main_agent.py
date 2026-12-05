@@ -12,6 +12,9 @@ M2/M3 的范畴：本地 CLI 闭环 —— 问题 → 主 agent 派发 `task` �
 - `order-service`：**字典式声明**（tools + system_prompt，框架自动编译）—— 普通「工具型」子 agent；
   M7 起工具回调 Java 的 `/internal/agent/orders/query` 查真实订单（票据经 metadata 下发）
 
+2026-12-05 起，`product-guide` 与 `policy-agent` 不再作为 subagent 注册：
+这两域工具直接挂在主 agent 上（见 `MAIN_AGENT_TOOLS`），少一次串行 LLM 与 task 转述。
+
 运行（命令行闭环）：
     .venv/Scripts/python.exe -m app.agent.runtime.main_agent "烫金机盒怎么装膜?"
     .venv/Scripts/python.exe -m app.agent.runtime.main_agent "我买的烫金机不会用，订单 12345"
@@ -51,11 +54,10 @@ from app.agent.subagents.order_service.application.graphs.order_confirmed import
     run_order_confirmed,
 )
 from app.agent.subagents.order_service.agent import ORDER_SUBAGENT
-from app.agent.subagents.policy_agent.agent import POLICY_SUBAGENT
 from app.agent.subagents.policy_agent.api.tools import search_platform_policy
+from app.agent.subagents.product_guide.api.tools import PRODUCT_GUIDE_TOOLS
 from app.agent.tools.report_tools import get_consumption_report
 from app.agent.tools.tone_faq import search_tone_faq
-from app.agent.subagents.product_guide.agent import PRODUCT_GUIDE_SUBAGENT
 from app.agent.subagents.product_guide.infrastructure.card_sink import (
     reset_product_cards,
     set_product_cards,
@@ -377,9 +379,17 @@ def main_agent_system_prompt() -> str:
     return load_prompt("main_agent").rstrip() + "\n\n" + load_prompt("tone_guide").strip() + "\n"
 
 
-# 主 agent 直接挂的工具：表单 + 个人消费报告（后者不需要订单域上下文，直接回调 Java 聚合接口）
-MAIN_AGENT_TOOLS = [request_refund_reason_form, request_address_edit_form,
-                    get_consumption_report, search_tone_faq]
+# 主 agent 直接挂的工具：表单 + 消费报告 + 话术 + 商品导购 + 平台政策。
+# 2026-12-05：product-guide / policy-agent 从子 agent 拍平到这里 —— 这两域工具少、
+# 上下文强依赖本轮对话，独立 subagent 只会多一次串行 LLM 和 task 转述。
+MAIN_AGENT_TOOLS = [
+    request_refund_reason_form,
+    request_address_edit_form,
+    get_consumption_report,
+    search_tone_faq,
+    *PRODUCT_GUIDE_TOOLS,
+    search_platform_policy,
+]
 
 
 def build_main_agent():
@@ -400,7 +410,8 @@ def build_main_agent():
         system_prompt=main_agent_system_prompt(),
         # 会话内表单（2026-11-07）：主 agent 自己下发表单，不经过子 agent
         tools=MAIN_AGENT_TOOLS,
-        subagents=[RAG_SUBAGENT, PRODUCT_GUIDE_SUBAGENT, POLICY_SUBAGENT, ORDER_SUBAGENT],
+        # 只保留两个真正需要隔离上下文的域：产品手册检索与订单/写操作。
+        subagents=[RAG_SUBAGENT, ORDER_SUBAGENT],
     )
 
 

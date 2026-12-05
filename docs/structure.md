@@ -66,16 +66,18 @@ entrypoints → agent / importing / eval → clients / conf / lm / core / utils
 - `entrypoints` 不写业务；业务模块不 import 入口模块。
 - `app/clients` 只做外部 IO，**不 import agent / importing / eval**。
 - `app/conf` 不 import 业务；业务只使用配置对象，不直接读环境变量。
-- **子智能体之间不直接互相 import**：跨域能力放 `app/clients` 或由主 agent 编排。
+- **子智能体 / 工具域之间不直接互相 import**：跨域能力放 `app/clients` 或由主 agent 编排。
   - 例外：`product_kb` 是图型特例，节点直接依赖 `app/clients` / `app/lm`；
     `_rag_task` 因依赖本轮 ContextVar 仍留在 `runtime/main_agent.py`。
 - 兼容 shim 只允许「旧路径 → 新路径」单向转发；新增代码禁止引用旧路径。
 
 ## 3. 分层约定
 
-- **声明式 subagent**（product-guide / order-service / policy-agent）：
+- **声明式 subagent / 工具域**（order-service / product-guide / policy-agent）：
   `agent.py` 组合根 → `api/*` 只做模型工具适配 → `application/*` 业务服务 →
   `domain/*` DTO/state/Protocol 端口 → `infrastructure/*` 具体外部实现。
+  2026-12-05 起只有 `order-service` 仍注册为 subagent；`product-guide` / `policy-agent`
+  只作为主 agent 直连工具域，目录分层不变。
 - **图型 subagent**（product-kb）：`application/graph|nodes` 是 LangGraph 直接调用的函数，
   `domain/state|outcome` 是状态与结局；不强行搬 Java 的 getter/setter/Factory。
 - `api/tools.py` 只做参数收敛、默认值、错误转文案；业务规则不得写在这里。
@@ -111,7 +113,7 @@ entrypoints → agent / importing / eval → clients / conf / lm / core / utils
 ## 7. 已完成的治理（2026-11-22）
 
 - 所有提示词在 `prompts/`，代码通过 `load_prompt` 读取。
-- 四个 subagent 统一 `agent/api/application/domain/infrastructure` 骨架；配置在 `app/conf`。
+- 四个域（两个 subagent + 两个直连工具域）统一 `agent/api/application/domain/infrastructure` 骨架；配置在 `app/conf`。
 - `its_mygo_client` / `policy_repository` 已上移到 `app/clients`，切断子智能体互相 import。
 - product-guide 的 `get_user_profile` 已移入 `product_guide/infrastructure`。
 - order-service 的查询/动作业务已移入 `application`，`api` 只保留工具适配。

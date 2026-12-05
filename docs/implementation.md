@@ -976,11 +976,16 @@ profile，deepagents 的默认 base stack 也不含 `TodoListMiddleware`。
 | subagent | 形态 | 为什么 |
 |---|---|---|
 | `product-kb` | `CompiledSubAgent`，`runnable=RunnableLambda(_rag_task)` | 检索图已经编译好，直接接入；适配层负责消息进/结果出 |
-| `product-guide` | 字典式 `SubAgent`（`tools` + `system_prompt`） | 商品目录搜索 / 语义检索 / 分类树；把商品卡推进 ContextVar，供 final / 历史渲染 |
-| `order-service` | 字典式 `SubAgent`（`tools` + `system_prompt`） | 6 个工具：查订单、地址列表、下单草稿、退款草稿、催发货草稿、催退款草稿；商品搜索已移到 product-guide |
-| `policy-agent` | 字典式 `SubAgent`（`tools` + `system_prompt`） | 平台政策检索；只引用命中原文，不解释未命中的条款 |
+| `order-service` | 字典式 `SubAgent`（`tools` + `system_prompt`） | 6 个工具：查订单、地址列表、下单草稿、退款草稿、催发货草稿、催退款草稿；写操作与票据边界需要隔离 |
 
-**统一目录骨架**（2026-11-22）：四个 subagent 都按同一套分层组织，`agent.py` 是组合根，
+**导购 / 政策已拍平（2026-12-05）**：`product-guide` 的 4 个工具（`get_user_profile` /
+`search_products` / `semantic_search_products` / `list_categories`）与 `policy-agent` 的
+`search_platform_policy` 直接加入 `MAIN_AGENT_TOOLS`，`subagents` 只保留 `product-kb` /
+`order-service`。这两个域工具少、上下文强依赖本轮对话，独立 subagent 会多一次串行 LLM
+和 task 转述；商品卡仍经 `ContextVarCardSink` 进同一个 `PRODUCT_CARDS` 桶，主层工具调用
+仍由 `stream_consumer` 映射成中文 trace（`trace_labels.TRACE_TOOL_LABELS` 已有对应文案）。
+
+**统一目录骨架**（2026-11-22）：四个域（product-kb / order-service / product-guide / policy-agent）仍按同一套分层组织，`agent.py` 是组合根，其中后两个自 2026-12-05 起只作为主 agent 直连工具域，不再注册 subagent。
 `api/tools.py` 是模型工具适配层，`application` 放 Service/图/节点，`domain` 放 state/DTO/端口，
 `infrastructure` 放 Java/Milvus/embedding/卡片通道。**配置不在 agent 目录内**，统一由
 `app/conf/` 下的配置类读取（如 `product_guide_config`），agent 只导入单例。声明式 agent 用
@@ -1081,7 +1086,7 @@ order-service 的 `query_orders` 回调 Java `POST /internal/agent/orders/query`
 `POST /internal/agent/actions/urge-refund/send`，Java 重新校验仍为 `REFUNDING` 后落库。
 详见 HANDOFF §3.64。
 
-**导购与商品卡（M11–M13）**：`product-guide` 子 agent 的 `search_products` 先走
+**导购与商品卡（M11–M13）**：导购工具 `search_products`（2026-12-05 起主 agent 直连）先走
 Java 目录接口（关键词 / 分类 / 价格 / 排序），关键词结果不足时用 `semantic_index`
 （DashScope embedding + 内存余弦，TTL 300 秒，相对阈值）回退。工具把商品卡推进
 `product_cards` ContextVar；`run_main_agent` 收尾时 `_merge_products` **只按 productId
@@ -1089,7 +1094,7 @@ Java 目录接口（关键词 / 分类 / 价格 / 排序），关键词结果不
 精确引用裁剪（最多 8 张），随 `final` 与 `chat_message.products` 下发。
 （2026-11-09 修：旧实现先截 8 张再对账，回复引用靠后的商品会被丢掉，出现「推荐 5 款只显示 1 款」。）
 `search_products` 的工具结果除价格 / 库存 / 销量 / 评分 / SKU / 链接外，还输出 Java 返回的
-`subtitle`（卖点）和 `description`（简介，最多 300 字）；主 agent 与 `product-guide` 的提示词都要求
+`subtitle`（卖点）和 `description`（简介，最多 300 字）；主 agent 提示词（导购规则已并入）要求
 每款商品用 2~3 句话介绍（卖点/适合谁 + 价格/库存/销量/评分），不原样大段照抄简介。
 商品量大时把内存索引换成 Milvus。
 详见 HANDOFF §3.60、§3.82、§3.83。
@@ -1311,9 +1316,9 @@ refund_reason（选项由 Java 售后字典补全 → 提交生成带原因草�
 - **检索**：`app/clients/policy_repository.py::search_platform_policy(query, top_k=3)`，
   单路稠密检索，`MIN_SCORE=0.35`、TopK 上限 5；返回《政策》· 章节（版本）+ 原文片段；
   空查询/无向量库/无命中均返回降级提示，不阻断主流程。
-- **子智能体**：新增 `policy-agent`（声明式 `SubAgent`，tools=`[search_platform_policy]`），
-  主 agent 用 `task` 委派政策问题；提示词要求注明政策标题与章节、只引用命中原文、
-  不解释或扩大承诺；执行过程显示「平台政策智能体正在查询政策」。
+- **子智能体（2026-12-05 更新）**：原 `policy-agent`（声明式 `SubAgent`，tools=`[search_platform_policy]`）
+  已拍平为主 agent 直连工具 `search_platform_policy`（D44）；提示词仍要求注明政策标题与章节、
+  只引用命中原文、不解释或扩大承诺；执行过程显示「检索平台政策」。
 - **验证**：4 份政策共 50 个章节入库；真实查询「退款一般多久能到账？」命中
   《退换货与售后政策》第 3 条（退款时效），回答带标题与章节；回归 **91 通过 / 0 失败**。
 
@@ -1328,8 +1333,9 @@ refund_reason（选项由 Java 售后字典补全 → 提交生成带原因草�
 - **导购工具**：`app/agent/subagents/product_guide/infrastructure/profile_tools.py::get_user_profile()` 调内部接口，
   格式化为订单数、常买品类/品牌、价格带、近期浏览/收藏品类、评价均分；冷启动、
   接口异常均返回可继续推荐的降级文本，并提醒模型不要向用户复述累计消费金额或订单明细。
-- **接线**：`get_user_profile` 挂 `product-guide` 子智能体（不挂主 agent）；
-  system_prompt 要求先读画像、冷启动跳过、再按品类/品牌/价格带搜索并推荐；
+- **接线（2026-12-05 更新）**：`get_user_profile` 与其余导购工具一起挂主 agent
+  （`MAIN_AGENT_TOOLS`；原 `product-guide` 子智能体已拍平，D44）；
+  `main_agent.prompt` 要求先读画像、冷启动跳过、再按品类/品牌/价格带搜索并推荐；
   trace 映射为「读取用户偏好」；回归守工具挂载、排版、冷启动与降级。
 - **推广画像分（2026-12-05 已移除）**：原 `PromotionServiceImpl` 复用同一个
   `UserProfileService`；智能推广删除后该链路不再存在，画像服务继续服务导购。
@@ -1366,7 +1372,7 @@ refund_reason（选项由 Java 售后字典补全 → 提交生成带原因草�
   每轮最多多 2 次 flash 调用（校验 + 修复），单次约 ¥0.002–0.003，合计约 ¥0.005–0.007。
 - **提示词加固**（配合而非替代）：`main_agent.prompt` 加「事实纪律」；
   `answer_out.prompt` 限定只答所问、视觉描述只来自图注、不推断「手册没有」；
-  `product-guide` / `order-service` / `policy-agent` 各自加「只转述工具返回」条款。
+  `order-service` 保留自己的「只转述工具返回」条款；导购 / 政策规则已并入主 agent 提示词（D44）。
 - **实测**：台账「HAK 180 价格 1999 元，随机配件含电源线」，原文「2999 元，附赠
   烫金膜盒」→ 校验标出改价（critical）与赠品（critical），修复为「1999 元，随机配件
   包含电源线」，赠品句被删除（也出现过改写成「本轮资料未覆盖」的版本）。离线回归
@@ -2285,7 +2291,7 @@ Ragas/DeepEval 属于「离线指标库」，当前 gold 集与断言还没到�
 - **没有答案反思循环**：检索循环只纠正「检索证据」，不纠正「答案措辞/事实错误」；
   后者要另做 critic + 重写，成本与延迟更高。
 - **order-service 已接 Java 真实订单接口（M7）**：查订单 / 物流、列地址、准备下单与
-  退款草稿、催发货草稿；商品搜索已移到 product-guide。下单/退款/催发货只生成
+  退款草稿、催发货草稿；商品搜索由主 agent 直教导购工具完成（2026-12-05 起）。下单/退款/催发货只生成
   `PENDING_CONFIRM` 草稿，
   必须由用户在确认卡片点击后由 Java 执行。
 - **Java 侧已接入**：ItsMyGo（Java 单体）通过 gRPC 调本服务。已跑通的范围包括
@@ -2360,8 +2366,8 @@ Ragas/DeepEval 属于「离线指标库」，当前 gold 集与断言还没到�
 | `prompts/judge_system.prompt` | judge 的系统提示（严格按证据、只输出 JSON） |
 | `prompts/answer_out_system.prompt` | 答案生成的系统提示（素材不是指令、不泄提示词） |
 | `prompts/rewrite_query_system.prompt` | 指代改写节点的系统提示 |
-| `prompts/product_guide_system.prompt` / `policy_agent_system.prompt` / `order_service_system.prompt` | 三个声明式子智能体的 system prompt |
-| `prompts/*_description.prompt` | 子智能体路由 description（product-kb / product-guide / policy-agent / order-service） |
+| `prompts/order_service_system.prompt` | 保留的声明式子智能体 system prompt；`product_guide_system.prompt` / `policy_agent_system.prompt` 仍保留，但自 2026-12-05 起不再注册 |
+| `prompts/*_description.prompt` | 保留的子智能体 routing description（product-kb / order-service）；product-guide / policy-agent 的 description 已不再使用 |
 | `prompts/knowledge_gap_draft.prompt` | 知识缺口 FAQ 草稿：可导入 Markdown、强制「待人工核实」、禁止编造 |
 | `prompts/tone_guide.prompt` | 话术规范（亲切口语 / 结论先行 / 篇幅 / 8 个场景模板）：**单一来源**，注入主 agent 与 `answer_out` |
 

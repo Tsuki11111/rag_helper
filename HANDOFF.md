@@ -67,6 +67,10 @@
   与联网开关、空/降级结果不入缓存；表单一性用 Redis 原子认领、失败可重试；嵌入 429/5xx
   真重试；语义索引单飞 + 负缓存；终稿接地带多轮用户原话；下单数量 1–99；HTTP 非流式/历史
   补 `products`/`forms`（§3.124，requirements 2.41 / architecture D43）。
+- **主 agent 拓扑收敛（2026-12-05）**：`product-guide`（4 个导购工具）与 `policy-agent`
+  （`search_platform_policy`）拍平为主 agent 直连工具；subagent 只保留 `product-kb`
+  （检索图）与 `order-service`（订单/写操作隔离），少一次串行 LLM 与 task 转述
+  （§3.141，architecture D44）。
 
 **下一步**：新业务能力 / 月末演示场景；评估按
 [docs/evaluation-plan.md](docs/evaluation-plan.md) 推进，需求与里程碑见
@@ -5265,6 +5269,36 @@ SSE 200、final 631 字 + 4 张商品卡（奔图 P3030 / P3000、联想 LJ2268 
 
 **验证**：用脚本解析两份文档的所有相对链接，除代码示例里的 `URL` / `images/xxx.jpg`
 外全部可解析；`grep` 全仓已无指向旧根路径的引用。
+
+### 3.141 主 agent 拓扑收敛：导购 / 政策拍平为直连工具（2026-12-05）
+
+**背景**：主 agent 原先挂 4 个 subagent（product-kb / product-guide / order-service /
+policy-agent）。导购只有 4 个工具、政策只有 1 个工具，而且都强依赖本轮对话上下文；
+每次调用都要先由主 agent 生成 task 描述、再起一层串行 LLM、再把最终结论转述回来，
+延迟和信息损耗都不划算。review 结论是「1+2 混合」：主 agent + 2 个真正需要隔离的子 agent。
+
+**改动**：
+- `app/agent/runtime/main_agent.py`：`MAIN_AGENT_TOOLS` 加入 `*PRODUCT_GUIDE_TOOLS` 与
+  `search_platform_policy`；`subagents` 改为 `[RAG_SUBAGENT, ORDER_SUBAGENT]`；
+  删除 `PRODUCT_GUIDE_SUBAGENT` / `POLICY_SUBAGENT` 的导入。
+- `prompts/main_agent.prompt`：导购段改为直接调用 4 个工具（先画像、关键词/语义检索、
+  分类树、库存过滤、不复述画像金额），政策段改为直接调 `search_platform_policy`
+  （query 逐字包含用户原话）；事实纪律与订单段同步去掉子代理引用。
+- `prompts/order_service_*.prompt`：商品选择改称「主 Agent 的导购工具」，不再指向
+  product-guide 子代理。
+- `tests/regression/test_main_agent_checks.py`：`_check_policy_tool_wired` /
+  `_check_profile_tool_wired` 改查主 agent；新增 `_check_guide_tools_wired` 与
+  `_check_subagent_registry_1_plus_2`（打桩 `create_deep_agent` 断言注册表恰为
+  product-kb / order-service）；`_check_prompt_assets_externalized` 只保留仍注册的两个。
+
+**为什么不是全单 agent**：product-kb 是编译好的检索图，order-service 有 9 个工具和
+「只 prepare、Java 确认执行」的写操作边界；保留这两层 subagent 能隔离长上下文与
+安全边界，同时去掉两个轻量域的无谓跳转。
+
+**验证**：`.venv/Scripts/python.exe -m pytest -q` → **170 passed / 22 skipped**；
+`build_main_agent()` 冒烟通过，主 agent 工具为 9 个（表单 2 + 消费报告 + 话术 + 导购 4 +
+政策 1），subagent 为 product-kb / order-service。真实模型对话与商品卡/政策应答未在本机
+起全套服务复测（需 ItsMyGo + Milvus + Java 回调），留待联合启动验证。
 
 ## 4. 已知陷阱（踩过的坑，务必注意）
 

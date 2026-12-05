@@ -64,17 +64,16 @@ ItsMyGo Java 单体（端口 8088）
       ▼
 买小购 Agent 服务（单实例）
       ├─ 主 Agent（deepagents，唯一对用户说话的「嘴」）
+      │    ├─ 直连工具                   导购 / 政策 / 表单 / 消费报告 / 话术
       │    ├─ subagent product-kb       产品手册检索（跑检索图）
-      │    ├─ subagent product-guide    商品目录 / 推荐 / 语义检索
-      │    ├─ subagent order-service    订单 / 物流 / 地址 / 下单退款催办草稿
-      │    └─ subagent policy-agent     平台政策 / 售后规则
+      │    └─ subagent order-service    订单 / 物流 / 地址 / 下单退款催办草稿
       ├─ 导入图（管理端触发：PDF/MD → 切分 → 向量化 → Milvus）
       └─ 工具回调 ──HTTP + X-Agent-Ticket──> ItsMyGo /internal/agent/**
 ```
 
 **全流程图**（点击图片查看原图）：
 
-[![买小购全流程图：浏览器 → Java 单体 → 主 Agent → subagent / 业务回调 → 回复与运营](docs/images/agent-flow.png)](docs/images/agent-flow.png)
+[![买小购全流程图：浏览器 → Java 单体 → 主 Agent → 工具 / subagent / 业务回调 → 回复与运营](docs/images/agent-flow.png)](docs/images/agent-flow.png)
 
 > 主链路之外，图中还画了输入护栏拒答、写操作「只 prepare + Java 确认执行」回路、
 > 停止生成，以及知识缺口数据飞轮；矢量版见 [docs/images/agent-flow.svg](docs/images/agent-flow.svg)。
@@ -131,7 +130,7 @@ PDF/MD
 ### 4. 主 Agent 与 Subagent
 
 - 主 Agent 用 **deepagents**（LangGraph 之上）实现，是唯一对用户说话的出口；subagent 只执行任务、只回最终结果，不直接面向用户。
-- `product-kb` 用 `CompiledSubAgent` 把现成的 LangGraph 检索图挂进来；`product-guide`、`order-service`、`policy-agent` 用声明式 `SubAgent`（`name / description / system_prompt / tools`）。
+- **只保留两个 subagent**（2026-12-05）：`product-kb` 用 `CompiledSubAgent` 把现成的 LangGraph 检索图挂进来；`order-service` 用声明式 `SubAgent`（`name / description / system_prompt / tools`）。`product-guide`（4 个导购工具）与 `policy-agent`（`search_platform_policy`）工具少、上下文强依赖本轮对话，已拍平为主 Agent 直连工具，少一次串行 LLM 和 `task` 转述。
 - `task` 默认 **isolated**：子 Agent 只收到任务说明，RAG chunk、商品列表、工具历史不回灌主对话；主 Agent 只拿结论，控制长会话 token 与干扰。
 - 主 Agent 自己的工具循环、子 Agent 生命周期、消息回传由 deepagents 处理；输入护栏、表单、票据、usage 记账、Mongo 历史、SSE 映射仍在业务层。
 
@@ -196,16 +195,16 @@ Java ──gRPC Converse(message, session_id)──> Agent
 
 ## Why deepagents?
 
-选它不是为了“多智能体”这个概念，而是因为本项目正好是“一个对用户说话的主 agent + 多个领域专家”的形状，deepagents 把这类编排的成本压得很低（当前 `deepagents 0.7.23`）：
+选它不是为了“多智能体”这个概念，而是因为本项目正好是“一个对用户说话的主 agent + 两个需要隔离上下文的领域专家”的形状，deepagents 把这类编排的成本压得很低（当前 `deepagents 0.7.23`）：
 
-- **子 agent 注册表统一异构能力**：`CompiledSubAgent` 把现成的 LangGraph RAG 图直接挂成 `product-kb`；声明式 `SubAgent` 用 `name / description / system_prompt / tools` 接入 `product-guide`、`order-service`、`policy-agent`。主 agent 只通过 `task` 选择子 agent，不写“问说明书走哪条、问订单走哪条”的领域路由。见 [main_agent.py:302-369](app/agent/runtime/main_agent.py#L302-L369)。
+- **子 agent 注册表统一异构能力**：`CompiledSubAgent` 把现成的 LangGraph RAG 图直接挂成 `product-kb`；声明式 `SubAgent` 接入 `order-service`。主 agent 只通过 `task` 选择子 agent，不写“问说明书走哪条、问订单走哪条”的领域路由；导购 / 政策工具直接挂在主 agent 上（`MAIN_AGENT_TOOLS`），不再为 4 个工具多套一层。见 [main_agent.py:302-369](app/agent/runtime/main_agent.py#L302-L369)。
 - **上下文隔离**：`task` 默认 isolated，子 agent 只收到任务说明；RAG chunk、商品列表、工具调用历史不会回灌主对话，主 agent 只拿最终结论，多轮客服的 token 和干扰更可控。
-- **编排胶水少，业务控制面仍归自己**：工具循环、子 agent 生命周期、消息回传、最后回答抽取由框架处理；[build_main_agent()](app/agent/runtime/main_agent.py#L386-L405) 约 20 行接完 4 个子 agent，输入护栏、表单、票据、usage 记账、Mongo 历史、SSE 映射仍在业务层。
+- **编排胶水少，业务控制面仍归自己**：工具循环、子 agent 生命周期、消息回传、最后回答抽取由框架处理；[build_main_agent()](app/agent/runtime/main_agent.py#L386-L405) 约 20 行接完 2 个子 agent + 5 个导购/政策直连工具，输入护栏、表单、票据、usage 记账、Mongo 历史、SSE 映射仍在业务层。
 - **自带工程化中间件**：文件工具、长会话摘要、工具调用修复、prompt caching、`general-purpose` 兜底子 agent 默认可用，减少长对话和模型异常调用的坑。
 - **LangGraph 流式兼容**：子 agent 本质仍是 LangGraph 图，`stream(subgraphs=True)` 能把子图事件冒泡到主流程；项目据此把“派发 → 子 agent 执行 → 工具调用”映射成执行过程与 SSE trace。
 - **扩展路径清晰**：后续要做并行派发、人工审批、skills / memory，框架接口已经预留，不需要更换编排层。
 
-边界也要说清楚：`task` 默认一次一个子 agent，**不并行**；isolated 模式依赖主 agent 把任务描述写清楚；默认文件工具和兜底子 agent 扩大了能力面，需要用提示词/配置约束；它不是 workflow 引擎，复杂 DAG、并行聚合仍要自己用 LangGraph 搭。
+边界也要说清楚：`task` 默认一次一个子 agent，**不并行**；isolated 模式依赖主 agent 把任务描述写清楚；默认文件工具和兜底子 agent 扩大了能力面，需要用提示词/配置约束；它不是 workflow 引擎，复杂 DAG、并行聚合仍要自己用 LangGraph 搭。**不是所有能力都值得 subagent**：工具少、上下文强依赖本轮对话的域（导购 / 政策）拍平后链路更短；`product-kb` 与 `order-service` 保留隔离，是因为检索图和写操作各自需要独立上下文与安全边界。
 
 ## 功能介绍
 
@@ -224,7 +223,7 @@ Java ──gRPC Converse(message, session_id)──> Agent
 | **个人消费报告** | 按月/按年汇总已支付订单、实付/退款/净支出、优惠与均价，以及品类/店铺/商品 Top3 和月度趋势；平台有独立页面（`/user/report`），也可在客服对话里让智能体直接摘要。 |
 | **会话体验** | 多用户会话隔离（`chat_message` 带 `user_id`/`tenant_id`，gRPC 按 `x-user-id` 过滤）；历史回放含执行流、配图、商品卡与只读表单；执行过程只显示中文动作，不暴露工具名/参数/返回原文；同一问题以**首次回答为锚点**保证多次回答口径一致；支持暂停/停止本轮。 |
 | **客服话术库** | 独立 Milvus 集合 `kb_tone_faq`（18 条场景种子）；用户有情绪或涉及退款/物流/投诉/议价时，主 agent 先检索 2~3 条参考话术，学语气与结构再回答（不照抄、不提话术库）。 |
-| **平台政策问答** | 独立**平台政策智能体**：用户协议、隐私、退换货与售后、商家规范以 MySQL 章节原文为准，Milvus `kb_platform_policy` 做语义召回；回答注明政策标题与章节、只引用命中原文、不扩大承诺；管理端可分库查看政策章节。 |
+| **平台政策问答** | 独立**平台政策知识库 / 工具**（`search_platform_policy` 直连主 Agent）：用户协议、隐私、退换货与售后、商家规范以 MySQL 章节原文为准，Milvus `kb_platform_policy` 做语义召回；回答注明政策标题与章节、只引用命中原文、不扩大承诺；管理端可分库查看政策章节。 |
 | **知识库管理 / 评测** | 文档导入（PDF/Markdown，含图片与图谱）、平台政策 Markdown 上传（写 MySQL 后异步重建章节向量）、知识缺口聚合与 FAQ 草稿、LLM-as-Judge 评测；均为管理端行为，由平台（ItsMyGo）代理调用，本仓库不提供页面。 |
 
 ## 快速启动（由 ItsMyGo 统一管理）
@@ -262,7 +261,7 @@ npm run dev:joint            # 开发环境联合启动（中间件 + 两边应�
 | 文件 | 作用 |
 |---|---|
 | [docs/requirements.md](docs/requirements.md) | **需求分析** —— 产品定位、场景、功能/非功能需求、平台对接前提、验收标准、范围外、里程碑 |
-| [docs/architecture.md](docs/architecture.md) | **架构选型** —— 技术栈选型与理由、总体架构、模块划分、契约概览、关键取舍、决策记录 D1–D26 |
+| [docs/architecture.md](docs/architecture.md) | **架构选型** —— 技术栈选型与理由、总体架构、模块划分、契约概览、关键取舍、决策记录 D1–D44 |
 | [docs/structure.md](docs/structure.md) | **代码与目录结构规范** —— 目标目录、依赖方向、命名与测试规则、迁移阶段 |
 | [docs/implementation.md](docs/implementation.md) | **技术详细实现** —— 导入 / 检索 / 主 agent / 服务 / 存储 / 平台设施 / 测试评估的实现机制与代价 |
 | [HANDOFF.md](HANDOFF.md) | **状态、坑与操作的权威源** —— 具体进度、下一步、踩过的坑；**§8 是设计与操作详档** |
