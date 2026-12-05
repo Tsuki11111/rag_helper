@@ -989,6 +989,11 @@ PatchToolCalls / UnsupportedContent）；主 agent 只保留业务需要的 19 �
 `stream_consumer` 把 context 透传给 `agent.stream`。子图结局/配图/商品卡/表单收集器
 仍是 ContextVar，下一阶段再迁到 tool artifact。
 
+**D48 Phase 3（2026-12-05）**：`TraceToolMiddleware` 用 `wrap_tool_call` +
+`get_stream_writer()` 写 LangGraph custom stream，tool/result 事件不再从 `updates` 推断；
+`stream_consumer` 消费 `custom` 并原样交给 SSE/gRPC。delta 仍保持「结束后补发」，
+真实逐 token 留作开关。
+
 `search_product_kb` 的契约：
 
 - 入参 `query: str`（用户原话 + 已知型号，越具体越好）；
@@ -1025,7 +1030,9 @@ PatchToolCalls / UnsupportedContent）；主 agent 只保留业务需要的 19 �
    `set_active_run` 登记暂停令牌；
 5. **整轮归因与预算**：`usage_context(trace_id=run_id, turn_started_at=t0,
    wall_clock_budget=180s, token_budget=QUERY_TOKEN_BUDGET)`；RAG 子图复用同一个 `acc`；
-6. **消费流**：`stream_consumer.consume_stream` 每步查 deadline 与停止标志；暂停抛 `_PausedByUser`；
+6. **消费流**：`stream_consumer.consume_stream` 消费 `updates/values/custom`；
+   `TraceToolMiddleware` 用 custom stream 发 tool/result，`updates` 只维护事实台账与
+   reply 进度；每步查 deadline 与停止标志；暂停抛 `_PausedByUser`；
 7. **收尾**（`_finalize_turn`）：合并子图配图、单次派发时按最终回复引用裁图、
    回复 + images + trace 存 `chat_message`、**首次作答写答案锚点（SETNX，
    后续轮次只读不覆盖）**、发 final 事件，**之后再**写 `query_runs`（先保证用户

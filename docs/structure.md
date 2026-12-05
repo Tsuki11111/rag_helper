@@ -16,6 +16,8 @@ app/
     main_agent.py           # 组装（system prompt / MAIN_AGENT_TOOLS / build_main_agent）
                             # + 路由 run_main_agent（身份 → 内部事件 / 护栏 / 表单 / 问答）
     api/                    # 对外 HTTP/gRPC 适配（query / grpc / eval / proto）
+    middleware/             # LangChain 中间件
+      trace.py              #   工具开始/结束 → custom stream（不暴露工具名/参数）
     runtime/                # 一轮执行骨架
       turn.py               #   _TurnContext / 护栏 / 敏感 / 表单分支 / execute / finalize
       internal_events.py    #   Java 内部事件（催发货 / 催退款 / 下单确认）

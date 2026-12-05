@@ -24,6 +24,7 @@ from langchain.agents.middleware import ToolCallLimitMiddleware, ToolErrorMiddle
 from langchain.agents.middleware.types import ToolCallRequest
 
 from app.agent.context import TurnContext
+from app.agent.middleware import TraceToolMiddleware
 
 from app.agent.runtime.internal_events import _run_internal_event
 from app.agent.runtime.turn import (
@@ -119,6 +120,8 @@ def build_main_agent():
         middleware=[
             ToolCallLimitMiddleware(run_limit=MAIN_AGENT_TOOL_CALL_LIMIT),
             ToolErrorMiddleware(on_error=_on_tool_error),
+            # 工具开始/结束写成 custom stream，替代 stream_consumer 的 updates 推断
+            TraceToolMiddleware(),
         ],
     )
 

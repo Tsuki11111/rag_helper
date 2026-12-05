@@ -4,7 +4,7 @@ import time
 from langchain_core.messages import AIMessage, ToolMessage
 
 from app.agent.runtime.stream_buffer import DeltaBuffer
-from app.agent.runtime.trace_labels import TRACE_MAIN_AGENT, trace_tool_label
+from app.agent.runtime.trace_labels import TRACE_MAIN_AGENT
 from app.conf.budget_config import budget_config
 from app.core.logger import logger
 
@@ -35,7 +35,8 @@ def consume_stream(agent, messages: list, on_event, deadline: float = None,
     final_messages = messages
     tool_names_by_id = {}
     delta_buffer = DeltaBuffer()
-    modes = ["updates", "values"] + (["messages"] if stream_output else [])
+    modes = ["updates", "values", "custom"] + (
+        ["messages"] if stream_output else [])
     for chunk in agent.stream({"messages": messages},
                               config={"recursion_limit": 9999},
                               context=context,
@@ -67,6 +68,11 @@ def consume_stream(agent, messages: list, on_event, deadline: float = None,
             if isinstance(data, dict) and "messages" in data:
                 final_messages = data["messages"]
             continue
+        if mode == "custom":
+            # TraceToolMiddleware 写的 tool/result 事件；原样交给 SSE/gRPC 适配层
+            if isinstance(data, dict):
+                on_event(data)
+            continue
         if mode != "updates":
             continue
         if not isinstance(data, dict):
@@ -77,12 +83,11 @@ def consume_stream(agent, messages: list, on_event, deadline: float = None,
             for m in upd.get("messages") or []:
                 tool_calls = getattr(m, "tool_calls", None) or []
                 if tool_calls:
+                    # 只维护 tool_call_id → name 映射（事实台账用）；
+                    # 工具开始/结束的 step 事件由 TraceToolMiddleware 发。
                     for tc in tool_calls:
                         name = tc.get("name")
                         tool_names_by_id[tc.get("id")] = name or "tool"
-                        on_event({"type": "step", "kind": "tool",
-                                  "agent": TRACE_MAIN_AGENT,
-                                  "detail": trace_tool_label(name)})
                 elif isinstance(m, ToolMessage):
                     if fact_ledger is not None:
                         fact_ledger.append({
@@ -90,8 +95,6 @@ def consume_stream(agent, messages: list, on_event, deadline: float = None,
                                 getattr(m, "tool_call_id", None), "tool"),
                             "content": str(m.content or ""),
                         })
-                    on_event({"type": "step", "kind": "result",
-                              "agent": TRACE_MAIN_AGENT, "detail": "已完成"})
                 elif isinstance(m, AIMessage) and _text_content(m).strip():
                     on_event({"type": "step", "kind": "reply",
                               "agent": TRACE_MAIN_AGENT,

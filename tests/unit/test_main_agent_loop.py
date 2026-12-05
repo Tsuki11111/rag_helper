@@ -4,6 +4,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
+from app.agent.middleware import TraceToolMiddleware
 from app.agent.runtime.stream_consumer import consume_stream as _consume_stream
 
 
@@ -37,7 +38,8 @@ def test_create_agent_calls_tool_and_maps_events():
             "name": "search_product_kb", "args": {"query": "怎么装"}, "id": "t1"}]),
         AIMessage(content="完成"),
     ])
-    agent = create_agent(model=model, tools=[search_product_kb], system_prompt="测试")
+    agent = create_agent(model=model, tools=[search_product_kb], system_prompt="测试",
+                         middleware=[TraceToolMiddleware()])
 
     events: list = []
     ledger: list = []

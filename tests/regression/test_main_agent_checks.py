@@ -205,9 +205,9 @@ def _check_main_agent_tools_and_builder() -> list:
     if captured.get("checkpointer") is not None:
         problems.append("主 agent 不应接 checkpointer")
     middleware_names = {type(m).__name__ for m in (captured.get("middleware") or [])}
-    for name in ("ToolCallLimitMiddleware", "ToolErrorMiddleware"):
+    for name in ("ToolCallLimitMiddleware", "ToolErrorMiddleware", "TraceToolMiddleware"):
         if name not in middleware_names:
-            problems.append(f"主 agent 缺少安全网中间件：{name}")
+            problems.append(f"主 agent 缺少中间件：{name}")
     return problems
 
 def _check_tone_faq_wired() -> list:
@@ -499,11 +499,16 @@ def _check_trace_events() -> list:
     """
     class _FakeAgent:
         def stream(self, input_, stream_mode=None, subgraphs=None, **kwargs):
+            # D48 Phase 3：tool/result 事件由 TraceToolMiddleware 走 custom stream
+            yield ((), "custom", {"type": "step", "kind": "tool",
+                                  "agent": "买小购", "detail": "检索产品资料"})
             yield ((), "updates", {"model": {"messages": [AIMessage(
                 content="", tool_calls=[{"name": "search_product_kb", "args": {
                     "query": "查烫金机"}, "id": "t1"}])]}})
             yield ((), "updates", {"tools": {"messages": [
                 ToolMessage(content="检索结果", tool_call_id="t1")]}})
+            yield ((), "custom", {"type": "step", "kind": "result",
+                                  "agent": "买小购", "detail": "已完成"})
             yield ((), "values", {"messages": [HumanMessage(content="q"),
                                                 AIMessage(content="最终")]})
             yield ((), "updates", {"model": {"messages": [AIMessage(content="最终")]}})

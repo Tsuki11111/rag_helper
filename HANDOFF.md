@@ -5492,6 +5492,23 @@ object，模型只能靠 docstring 猜结构；同时 `recursion_limit=9999` 几
 **安全边界**：`TurnContext` 不含票据 / userId；票据仍走 `app/core/tool_context.py`，
 不进入模型可见参数。
 
+### 3.148 框架化 Phase 3：工具执行流走 custom stream（D48，2026-12-05）
+
+**改动**：
+- 新增 `app/agent/middleware/trace.py::TraceToolMiddleware`：`wrap_tool_call` /
+  `awrap_tool_call` 在工具前后用 `get_stream_writer()` 写 custom stream；
+  文案仍走 `TRACE_TOOL_LABELS`，错误只显示「遇到问题」，不暴露工具名/参数/原文。
+- `build_main_agent` 的 middleware 追加 `TraceToolMiddleware`（最内层）。
+- `stream_consumer`：stream 模式加 `custom`，custom 事件原样交给 SSE/gRPC；
+  `updates` 不再发 tool/result（只维护 `tool_call_id → name` 与事实台账、reply 进度）。
+- 测试：`test_main_agent_loop` 挂上中间件；`_check_trace_events` 用 custom chunk 模拟。
+
+**验证**：pytest **233 passed / 30 skipped**；`-m regression` **44 passed / 8 skipped**；
+守卫 2 passed；`compileall` 与 `git diff --check` 通过。
+
+**刻意没改**：delta 仍是结束后补发；Trace 字段（kind/agent/detail）不变；
+工具名/参数/返回原文仍不进入事件。
+
 ## 4. 已知陷阱（踩过的坑，务必注意）
 
 
