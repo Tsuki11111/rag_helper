@@ -5190,6 +5190,24 @@ Markdown 标题解析与切片（带章节路径 / 父子标题 / 进度上报�
 回归）；`py_compile` 通过；全仓库 `promotion-push` / `promotionEnabled` 无残留
 （`output/` 历史 e2e 脚本与 json 保留作证据，不再可用）。
 
+### 3.137 Java 回调地址跟随 ItsMyGo 的 SERVER_PORT（2026-12-05）
+
+**背景**：ItsMyGo 开发后端端口改由它 `.env` 的 `SERVER_PORT` 决定（本机 8080 让给
+Tomcat 11.0.7，后端改 8083）。本仓库 `ITS_MYGO_BASE_URL` 未配置时默认 8080，
+工具回调打到无监听的 8080 → 商品/订单工具失败，主 Agent 兜底回复
+「商品数据取不到，接口暂时不可用」。
+
+**改动**：
+- 本地 `.env`：`ITS_MYGO_BASE_URL=http://127.0.0.1:8083`；
+- `.env.example`：说明「ItsMyGo 若改了 SERVER_PORT，这里跟着改；由 ItsMyGo 的
+  `npm run dev:joint` 启动时会按其 SERVER_PORT 自动注入」；
+- 跨仓库：ItsMyGo 的 `scripts/dev-joint.mjs` 启动本仓库三进程时注入
+  `ITS_MYGO_BASE_URL`（提交在 ItsMyGo）。
+
+**验证**：配置加载 `base_url = http://127.0.0.1:8083`；8083 内部接口可达
+（返回 Java JSON 响应），8080 当前无监听。三进程重启后生效——本会话权限不允许
+停止用户已启动的进程，重启后待补一轮真实导购问答（商品卡）确认。
+
 ## 4. 已知陷阱（踩过的坑，务必注意）
 
 
