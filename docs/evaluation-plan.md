@@ -256,7 +256,7 @@ groundedness MAE 0.059–0.110、relevance MAE 0.2–0.4、refusal 1.0（Claude 
 | **纯代码断言** | 产品名对齐、来源构成、重复率、`outcome`、降级路数、配图数、成本/延迟上限 | **≈0**（不打 judge、可打桩） | **每次改动前**（smoke 子集）|
 | **LLM-as-Judge** | 接地性、答案相关性 | ~¥0.01/条 | 每日 / 大改前（full 子集）|
 | **人工抽检** | 校准 judge、标注 gold | 人的时间 | judge 上线前 + 周期性 |
-| **A/B 对比** | 「改前 vs 改后」的任一指标 | 两次全量 | 做检索/重排调参时 |
+| **A/B 对比** | 「改前 vs 改后」的任一指标 | 两次全量 | 做检索 / 重排 / 主循环调参时 |
 | **对抗性测试** | 注入、越权、边界 | 同 judge | 版本发布前 |
 
 **两条必须守住的**（都来自教程，也都被本项目的情况印证）：
@@ -313,6 +313,56 @@ P95 延迟               41.2s           38.7s      -2.5s
 
 **这张表就是整个方案的产出。** 今天我是靠四个临时脚本 + 三次真实问答凑出类似结论的，
 而且**没跑第二遍就下了结论**（等于统计显著性为 1）。
+
+### 5.3 主 Agent 架构 A/B（2026-12-05，D45）
+
+D45 把主循环从 deepagents 换成 `create_agent`，工具体系从「1 主 + 2 子」改成 19 个工具直连。
+这类改动不能只看单测通过，要回答三个问题：**首 token 是快了还是慢了、token 是多了还是少了、
+模型选工具的准确率有没有掉**。
+
+工具：`scripts/ab_main_agent.py`，用例集 `scripts/ab_cases.json`。它走 gRPC（生产链路），
+不经过 HTTP 调试接口 —— HTTP 不带 Java 票据，订单/导购/报告/表单工具只会返回未授权。
+
+| 指标 | 口径 |
+|---|---|
+| TTFT | 从发起 `Converse` 到第一个 `delta` 事件 |
+| P50 / P95 | 按单轮样本做线性插值；样本少时 P95 接近最大值，建议 `--repeat 3` |
+| tokens | 最后一个 `usage` 事件的累计 `total_tokens` |
+| 工具选择准确率 | trace 先归一成能力（product_kb / guide / policy / order / form / report / tone）；期望能力全部出现且禁用能力未出现才算正确 |
+
+```bash
+# 旧版：自动建 worktree、uv sync、用独立 Mongo 库起在 8103
+.venv/Scripts/python.exe -m scripts.ab_main_agent run \
+  --label old --spawn --ref 9d872b3 --port 8103 --java-user-id 1 --repeat 3
+
+# 新版：当前 HEAD，起在 8104
+.venv/Scripts/python.exe -m scripts.ab_main_agent run \
+  --label new --spawn --ref HEAD --port 8104 --java-user-id 1 --repeat 3
+
+# 对比（报告写到 output/ab/，已随 output/ 忽略）
+.venv/Scripts/python.exe -m scripts.ab_main_agent compare \
+  --old "output/ab/ab-old-*.json" --new "output/ab/ab-new-*.json"
+```
+
+快速冒烟可把 `--repeat 3` 改成 `--repeat 1`；要比较 P95 就保留 3 次以上。
+
+旧版 worktree 留在 `.ab-worktrees/`（已忽略，含独立 `.venv` 和 `.env` 副本），
+不用了用 `git worktree remove .ab-worktrees/<名字>` 清掉。`--spawn` 跑当前 HEAD 时
+直接用主工作区，不建 worktree。
+
+**工具票据**：订单/导购/报告/表单需要 Java 每轮签发的票据。脚本用 `--java-user-id`
+往共享 Redis 写一条 10 分钟临时票据（格式与 `AgentToolTicketService` 完全一致），跑完即删；
+不需要登录 Java，也不会把票据写进结果文件。不传 `--java-user-id` 时只跑 core 用例
+（产品资料 / 政策 / 话术），java 用例默认跳过；`--include-java` 可以强制跑，但结果标 `degraded`，
+默认不计入延迟 / Token / 准确率聚合。
+
+**公平性**：两个版本使用同一套 Milvus / Redis / Java、同一个模型和同一组问题；
+`--spawn` 会给每个版本建独立 Mongo 库（`rag_helper_ab_<label>`），避免历史互相污染。
+跑的时候两个版本**串行**，不要并发，否则会互相抢 LLM 配额和 Milvus。
+
+**局限**：这个脚本只测「架构开销与工具选择」，不判答案质量；答案质量仍走 §2.2 的
+LLM-as-Judge + 人工校准。另外 `--spawn` 跑当前 HEAD 时，如果工作区有未提交改动，
+结果对应的是工作区代码，脚本会打印警告并标 `git_dirty`。
 
 ---
 

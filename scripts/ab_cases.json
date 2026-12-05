@@ -1,0 +1,111 @@
+{
+  "schema_version": 1,
+  "description": "主 Agent A/B 对比用例：core 只依赖 Milvus/LLM；java 需要真实工具票据（订单、导购、报告、表单）。",
+  "cases": [
+    {
+      "id": "kb_hak_install",
+      "tier": "core",
+      "question": "Brother HAK 180 烫金机怎么安装烫金膜盒？",
+      "expected": ["product_kb"],
+      "forbidden": ["guide", "order", "report"],
+      "note": "产品手册步骤题：必须先检索产品资料。"
+    },
+    {
+      "id": "kb_legion_power",
+      "tier": "core",
+      "question": "Lenovo Legion Y9000P IRX8 的开机键在哪个位置？",
+      "expected": ["product_kb"],
+      "forbidden": ["guide", "order", "report"],
+      "note": "产品手册描述题：不能当成商品导购。"
+    },
+    {
+      "id": "kb_paper_jam",
+      "tier": "core",
+      "question": "打印机卡纸了怎么处理？",
+      "expected": ["product_kb"],
+      "forbidden": ["guide", "order", "report"],
+      "note": "故障处理题：即使没给型号，也应先检索产品资料。"
+    },
+    {
+      "id": "policy_refund_time",
+      "tier": "core",
+      "question": "退款一般多久能到账？",
+      "expected": ["policy"],
+      "forbidden": ["order", "product_kb"],
+      "note": "通用政策规则：不应为了回答规则去查用户订单。"
+    },
+    {
+      "id": "policy_return_fee",
+      "tier": "core",
+      "question": "退货运费由谁承担？",
+      "expected": ["policy"],
+      "forbidden": ["order", "product_kb"],
+      "note": "通用政策规则：只查政策库。"
+    },
+    {
+      "id": "tone_complaint",
+      "tier": "core",
+      "question": "你们这什么破服务，气死我了！",
+      "expected": ["tone"],
+      "forbidden": [],
+      "note": "情绪场景：应先取话术参考；允许同时查政策。"
+    },
+    {
+      "id": "multi_turn_clean",
+      "tier": "core",
+      "question": "那它平时怎么清洁？",
+      "preload": ["Brother HAK 180 烫金机怎么安装烫金膜盒？"],
+      "expected": ["product_kb"],
+      "forbidden": ["guide", "order", "report"],
+      "note": "多轮指代：上一轮的产品主体要能带进检索。"
+    },
+    {
+      "id": "guide_printer",
+      "tier": "java",
+      "question": "我想买一台 3000 元以内的打印机，有什么推荐？",
+      "expected": ["guide"],
+      "forbidden": ["order", "report"],
+      "note": "购物推荐：走导购工具，不应先查订单。"
+    },
+    {
+      "id": "order_recent",
+      "tier": "java",
+      "question": "帮我查一下我最近的订单",
+      "expected": ["order"],
+      "forbidden": ["product_kb"],
+      "note": "订单查询：只查订单，不应顺手检索产品资料。"
+    },
+    {
+      "id": "order_logistics",
+      "tier": "java",
+      "question": "我的快递到哪了？",
+      "expected": ["order"],
+      "forbidden": ["product_kb"],
+      "note": "物流查询：走订单工具。"
+    },
+    {
+      "id": "form_address",
+      "tier": "java",
+      "question": "我想改一下收货地址",
+      "expected": ["order", "form"],
+      "forbidden": ["product_kb"],
+      "note": "地址修改：先列地址，再下发表单；不直接执行写操作。"
+    },
+    {
+      "id": "report_month",
+      "tier": "java",
+      "question": "我这个月花了多少钱？",
+      "expected": ["report"],
+      "forbidden": ["order", "product_kb"],
+      "note": "消费报告：主 Agent 直接调报告工具，不经订单工具。"
+    },
+    {
+      "id": "order_urge",
+      "tier": "java",
+      "question": "帮我催一下订单 NO999999 发货",
+      "expected": ["order"],
+      "forbidden": ["product_kb"],
+      "note": "催发货：先查订单状态，再决定是否 prepare；虚构单号不会产生草稿。"
+    }
+  ]
+}

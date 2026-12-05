@@ -14,6 +14,8 @@ admin-key.txt
 .dev-logs/
 # output/ 是按文档隔离的中间产物（md、图片、chunks.json、解析结果 zip），体积大且可重新生成
 output/
+# A/B 脚本自动建的临时 worktree（旧版本依赖、.env 副本都在这里，不入库）
+.ab-worktrees/
 logs/
 *.log
 # 标注工作表是 `eval_cases worksheet` 的产物（可随时重跑），别提交

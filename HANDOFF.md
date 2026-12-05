@@ -70,7 +70,8 @@
 - **主 agent 全工具化（2026-12-05）**：去掉 deepagents，主循环改 LangChain `create_agent`；
   `product-kb` 包成 `search_product_kb`，`order-service` 改为 `ORDER_TOOLS` 工具组，
   导购 / 政策 / 表单 / 报告 / 话术全部直连；不再有 subagent 与 `task` 中间层
-  （§3.142，architecture D45）。
+  （§3.142，architecture D45）；A/B 跑分脚本 `scripts/ab_main_agent.py` 已就绪，
+  用法见 evaluation-plan §5.3，真实对比待联合环境启动后执行。
 
 **下一步**：新业务能力 / 月末演示场景；评估按
 [docs/evaluation-plan.md](docs/evaluation-plan.md) 推进，需求与里程碑见
@@ -5325,14 +5326,20 @@ deepagents 的 `task` 中间层只剩一次串行 LLM 和转述，事件映射�
   `search_product_kb` 主层工具；新增 `_check_search_product_kb_wrapper`、
   `_check_main_agent_tools_and_builder`、`tests/unit/test_main_agent_loop.py`
   （假模型跑 `create_agent` 工具循环 + `_consume_stream`）。
+- A/B 工具：新增 `scripts/ab_main_agent.py`（gRPC 跑分 + 对比）、
+  `scripts/ab_cases.json`（13 条 core / java 用例）、`tests/unit/test_ab_main_agent.py`；
+  支持自动建旧版 worktree、独立 Mongo 库、往共享 Redis 写 10 分钟临时工具票据。
+  用法见 evaluation-plan §5.3。
 
-**验证**：`uv sync --frozen` 后 `.venv/Scripts/python.exe -m pytest -q` → **171 passed / 22 skipped**；
+**验证**：`uv sync --frozen` 后 `.venv/Scripts/python.exe -m pytest -q` → **183 passed / 22 skipped**；
 `build_main_agent()` 冒烟通过（19 个工具、`CompiledStateGraph`）；
-`test_main_agent_loop.py` 用假模型验证工具真被调用、事件 / 台账 / 最终消息正确。
+`test_main_agent_loop.py` 用假模型验证工具真被调用、事件 / 台账 / 最终消息正确；
+A/B 脚本的纯逻辑（trace 归一、百分位、聚合、对比、preload 同 session）有单测，
+但**尚未在联合环境跑真实模型对比**。
 
 **未完成 / 风险**：
-- 未在 ItsMyGo + Milvus + Java 回调的联合环境跑真实模型对话；A/B（TTFT / p50/p95 /
-  tokens / 工具选择准确率）待有真实链路时补。
+- A/B 工具已就绪，但本机 Docker 未启动、联合环境未跑，尚无 TTFT / p50/p95 / tokens /
+  工具选择准确率的真实对比数据；环境起来后按 evaluation-plan §5.3 的命令执行。
 - 19 个工具的选择准确率、没有 deepagents 默认摘要 / 工具调用修复中间件，是这次迁移的
   两个主要风险；order-service 的隔离价值若 eval 证明有价值，再升级成 LangGraph 子图 +
   `task` 工具（D45 保留路径）。
