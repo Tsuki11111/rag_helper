@@ -1,7 +1,7 @@
 """
 知识库查询 Web 服务
 
-把询问链路（主 agent 编排 → subagent 干活）包装成 HTTP 接口，
+把询问链路（主 agent 编排工具 → 主层工具 / 检索图干活）包装成 HTTP 接口，
 并用 SSE 实时推送执行流与最终答案。
 
 时序：
@@ -100,7 +100,7 @@ def _run_main_agent_bridged(session_id: str, user_query: str, is_stream: bool,
     def on_event(ev: dict) -> None:
         t = ev.get("type")
         if t == "step":
-            # 统一执行流：主 agent 的调度步骤 + subagent 图内事件（前端渲染成灰色小字）
+            # 统一执行流：主 agent 的调度步骤 + 检索图内事件（前端渲染成灰色小字）
             push_to_session(session_id, SSEEvent.TRACE, {
                 "kind": ev.get("kind"), "agent": ev.get("agent"),
                 "detail": ev.get("detail"),
@@ -380,7 +380,7 @@ async def stream(session_id: str, request: Request,
 
     推送的事件类型（M5 起泳道退役，只剩这几种）：
     - ready    ：连接建立
-    - trace    ：统一执行流 —— 主 agent 的调度步骤 + subagent 图内事件（前端渲染灰字）
+    - trace    ：统一执行流 —— 主 agent 的调度步骤 + 检索图内事件（前端渲染灰字）
     - usage    ：每记完一笔账推一次累计用量（前端「本次消耗」条）
     - paused   ：本轮被用户主动暂停（生成作废）
     - final    ：本轮结束：完整答案 + 结构化配图 + web_only

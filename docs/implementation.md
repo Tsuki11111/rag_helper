@@ -51,22 +51,22 @@
         → 向量化 → 入 Milvus → 抽取实体关系入 Neo4j
 
 询问（对外，HTTP 8002 / gRPC 8003）
-  用户消息 → 主 agent（deepagents）
-               ├─ task → product-kb（检索图：确认 → 五路召回 → RRF → 重排 → 判定 → 作答）
-               └─ task → order-service（订单 / 物流 / 地址 / 下单、退款与催发货草稿）
+  用户消息 → 主 agent（LangChain create_agent）
+               ├─ search_product_kb（检索图：确认 → 五路召回 → RRF → 重排 → 判定 → 作答）
+               └─ 订单 / 导购 / 政策 / 表单 / 报告 / 话术（工具）
 ```
 
-主 agent 是**唯一对用户说话的「嘴」**；subagent 只干活、只回结果。这是 RAG 无状态化的根据，
+主 agent 是**唯一对用户说话的「嘴」**；工具只干活、只回结果。这是 RAG 无状态化的根据，
 也是「两张嘴打架」红线的落地（见 [docs/architecture.md](architecture.md) §1 / §6 D3）。
 
 ### 0.2 为什么是「两条图 + 一层 agent」
 
 - 导入和查询的**生命周期完全不同**：导入要跑几分钟、可续跑、失败重试成本高；
   查询要求秒级响应、可暂停、有整轮预算。硬塞进一张图会让预算、检查点、重试策略互相污染。
-- 查询链路原本就是一张成熟的 DAG（五路召回 + 融合 + 重排），把它整体降为
-  `CompiledSubAgent`，可以**不重写检索资产**就接入 agent 编排。
-- 主 agent 只用 deepagents 负责「派发、转述、澄清」，不直接碰 Milvus/Neo4j；
-  检索细节留在子图里，边界清晰。
+- 查询链路原本就是一张成熟的 DAG（五路召回 + 融合 + 重排），包成 `search_product_kb` 工具，
+  可以**不重写检索资产**就接入 agent 编排。
+- 主 agent 只用 `create_agent` 负责「调工具、转述、澄清」，不直接碰 Milvus/Neo4j；
+  检索细节留在检索图里，边界清晰。
 
 ### 0.3 部署形态
 
@@ -96,7 +96,7 @@
 |---|---|---|
 | 语言/包管理 | Python 3.12 + uv | 项目依赖重（LangChain/LangGraph/Milvus SDK），uv 的锁与安装速度明显好于 pip；`.venv` 是硬约定 |
 | 图编排 | **LangGraph 1.x** | 显式状态图、条件边、检查点、子图流式事件；五路并发与「中断/续跑」都用得上 |
-| 主 agent | **deepagents 0.7.x** | 在 LangGraph 之上提供 model↔tools 循环、`task` 子 agent、上下文隔离；不用自己造 agent loop |
+| 主 agent | **LangChain `create_agent`** | 提供 model↔tools 循环与流式，底层编译成 LangGraph；deadline / stop / usage / 表单 / 票据留在业务层，不用自写 agent loop |
 | LLM 客户端 | **langchain-openai** | 百炼与 DeepSeek 都提供 OpenAI 兼容端点，一套 `ChatOpenAI` 通吃 |
 | 主 agent 模型 | **DeepSeek 官方 API**（`deepseek-flash`） | 派发可靠性：qwen-plus 同一提示词下实测 4/6 会跳过检索；DeepSeek 7/7 全派发（HANDOFF §3.44） |
 | 检索链路模型 | 通义千问 `qwen-plus` | 生成/改写/HyDE/产品名提取都在百炼；成本与质量平衡 |
@@ -592,7 +592,7 @@ node_item_name_confirm
 
 `QueryGraphState`（[state.py](../app/agent/subagents/product_kb/domain/state.py)）三类字段：
 
-1. **输入/输出适配**：`messages`（deepagents 要求子图 state 有这个键）、`original_query`；
+1. **输入/输出适配**：`messages`（`search_product_kb` 包装层传入的一条 `HumanMessage`）、`original_query`；
 2. **检索中间产物**：五路各自的 chunks、`hyde_doc`、`rrf_chunks`、`reranked_docs`；
 3. **流程控制**：`item_names`、`rewritten_query`、`need_confirm`、`clarify`、
    `web_only`、`cancelled`、`enable_web_search`，以及检索循环的
@@ -600,8 +600,8 @@ node_item_name_confirm
    `anchor_docs` / `best_docs` 等。
 
 **无状态化（2026-10-12 起）**：子图不读也不写 `chat_message`；多轮上下文由主 agent
-在 `task` 描述里带全。`from_messages` 只取最后一条 user 消息作为 `original_query`。
-这样 subagent 是「一次性调用」，与 deepagents 的上下文隔离语义一致。
+在调用 `search_product_kb(query)` 时写进 query。`from_messages` 只取最后一条 user 消息
+作为 `original_query`。这样检索图是「一次性调用」，与主 agent 的上下文隔离语义一致。
 
 ### 4.2 产品实体解析与规格澄清（node_item_name_confirm）
 
@@ -667,8 +667,8 @@ node_item_name_confirm
 把「打印质量不清晰」硬凑成 HAK180 + Z35。产品名是低频强区分度实体，适合
 BM25/别名/型号规则；文档证据才适合 dense/HyDE。
 
-**为什么不再 interrupt**：deepagents 的 subagent 是同步、隔离上下文的一次性调用，
-子图中途冒出提问会与主 agent 的「唯一的嘴」冲突；用户回答在新链路里是**新一轮任务**，
+**为什么不再 interrupt**：检索图是同步、隔离上下文的一次性调用（由 `search_product_kb`
+包装），子图中途冒出提问会与主 agent 的「唯一的嘴」冲突；用户回答在新链路里是**新一轮任务**，
 不是 resume。相关 HITL 逻辑随无状态化退役（evolution-plan §3）。
 
 ### 4.3 五路召回
@@ -945,66 +945,49 @@ missing/rewrite_hint —— 一律按 `sufficient` 处理。判定器是优化�
 
 ---
 
-## 5. 主 agent 与多 agent 编排
+## 5. 主 agent 与工具编排
 
 ### 5.1 循环类型
 
-`build_main_agent()` 调 `create_deep_agent(...)`（[main_agent.py](../app/agent/runtime/main_agent.py)）。
-deepagents 内部最终调用 `langchain.agents.create_agent`，编译出：
+`build_main_agent()` 调 `langchain.agents.create_agent(...)`（[main_agent.py](../app/agent/runtime/main_agent.py)），
+编译出：
 
 ```
 START → model →（有 tool_calls）→ tools → model → … →（无 tool_calls）→ END
 ```
 
 这是**工具调用型 ReAct 循环**（native function calling，不是文本 ReAct 解析）。
-`recursion_limit=9999` 是 deepagents 的默认值，防止多轮工具调用被框架过早截断。
+`recursion_limit=9999` 由 `_consume_stream` 在 `stream(..., config=...)` 里传入，
+防止多轮工具调用被框架过早截断。
 
-默认中间件栈（deepagents 0.7.x）：
+2026-12-05 起不再使用 deepagents：没有默认中间件栈（Filesystem / SubAgent / Summarization /
+PatchToolCalls / UnsupportedContent）；主 agent 只保留业务需要的 19 个工具，长会话靠
+最近 10 条历史和提示词约束兜住。这是有意的取舍，见 architecture D45。
 
-- `FilesystemMiddleware`：`ls/read_file/write_file/edit_file/glob/grep/execute`；
-- `SubAgentMiddleware`：`task` 工具（有 subagent 时）；
-- `SummarizationMiddleware`：上下文过长时摘要；
-- `PatchToolCallsMiddleware`：修补不完整的工具调用；
-- `UnsupportedContentMiddleware`：处理模型不支持的内容块。
+### 5.2 工具化编排（2026-12-05）
 
-**没有显式启用 `write_todos` / 规划中间件**：`build_main_agent` 不传 `middleware` 或
-profile，deepagents 的默认 base stack 也不含 `TodoListMiddleware`。
-所以主 agent 是「边看边决定下一步」，不是 Plan-and-Execute。
+主 agent 不再注册 subagent，所有能力都是工具：
 
-### 5.2 两种 subagent 形态
-
-| subagent | 形态 | 为什么 |
+| 工具组 | 内容 | 说明 |
 |---|---|---|
-| `product-kb` | `CompiledSubAgent`，`runnable=RunnableLambda(_rag_task)` | 检索图已经编译好，直接接入；适配层负责消息进/结果出 |
-| `order-service` | 字典式 `SubAgent`（`tools` + `system_prompt`） | 6 个工具：查订单、地址列表、下单草稿、退款草稿、催发货草稿、催退款草稿；写操作与票据边界需要隔离 |
+| `search_product_kb` | `_rag_task` → `get_subagent_app()` | 包住编译好的检索图；无 checkpointer；返回紧凑答案，配图走 `_SUB_IMAGES` 侧通道 |
+| `ORDER_TOOLS` | 9 个订单工具 | 查询 / 地址 / 下单·退款·催办草稿；只 prepare，Java 确认执行 |
+| `PRODUCT_GUIDE_TOOLS` | 4 个导购工具 | 画像 / 关键词 / 语义 / 分类；商品卡推进 `PRODUCT_CARDS` |
+| `search_platform_policy` | 1 个政策工具 | 只引用命中原文，不扩大承诺 |
+| 表单 / 报告 / 话术 | 4 个 | 会话内表单、消费报告、话术参考 |
 
-**导购 / 政策已拍平（2026-12-05）**：`product-guide` 的 4 个工具（`get_user_profile` /
-`search_products` / `semantic_search_products` / `list_categories`）与 `policy-agent` 的
-`search_platform_policy` 直接加入 `MAIN_AGENT_TOOLS`，`subagents` 只保留 `product-kb` /
-`order-service`。这两个域工具少、上下文强依赖本轮对话，独立 subagent 会多一次串行 LLM
-和 task 转述；商品卡仍经 `ContextVarCardSink` 进同一个 `PRODUCT_CARDS` 桶，主层工具调用
-仍由 `stream_consumer` 映射成中文 trace（`trace_labels.TRACE_TOOL_LABELS` 已有对应文案）。
+`search_product_kb` 的契约：
 
-**统一目录骨架**（2026-11-22）：四个域（product-kb / order-service / product-guide / policy-agent）仍按同一套分层组织，`agent.py` 是组合根，其中后两个自 2026-12-05 起只作为主 agent 直连工具域，不再注册 subagent。
-`api/tools.py` 是模型工具适配层，`application` 放 Service/图/节点，`domain` 放 state/DTO/端口，
-`infrastructure` 放 Java/Milvus/embedding/卡片通道。**配置不在 agent 目录内**，统一由
-`app/conf/` 下的配置类读取（如 `product_guide_config`），agent 只导入单例。声明式 agent 用
-Service + Protocol + 构造注入；图型 agent 的节点仍是 LangGraph 直接调用的函数。
-`product-kb` 的 `_rag_task` 因依赖本轮 ContextVar，暂留 `runtime/main_agent.py`。
-
-`task` 工具的契约（deepagents 0.7.23 实测）：
-
-- 输入：`{description, subagent_type}`；
-- 子 agent 输入：父 state 里未被排除的键 + `HumanMessage(description)`；
-- 子 agent 输出：必须返回含 `messages` 的 dict；父层取最后一条有文本的 `AIMessage`
-  作为工具结果；
-- 上下文隔离：子 agent 只看到任务描述，中间过程不回传给父 agent。
+- 入参 `query: str`（用户原话 + 已知型号，越具体越好）；
+- 内部 `_rag_task({"messages": [HumanMessage(query)]})`，检索图仍是既有资产；
+- 返回紧凑答案字符串；图片由 `_SUB_IMAGES` 收集，`sub_outcomes` 照常透传；
+- 不接 checkpointer；主 agent 不接 saver，跨轮靠 Mongo 历史。
 
 `_rag_task` 的三个刻意约定：
 
-1. `is_stream=False`：子 agent 没有 SSE 队列，流式分支只会推给空气；
-2. `get_subagent_app()` **不带 checkpointer**：`task` 会把父 config（含 `thread_id`）
-   带进子图，共用 saver 会把两张图的检查点写进同一个 thread；
+1. `is_stream=False`：检索图没有 SSE 队列，流式分支只会推给空气；
+2. `get_subagent_app()` **不带 checkpointer**（函数名保留历史叫法，避免动图资产）：
+   主 agent 不接 saver，检索图也不需要跨轮恢复；
 3. **复用父累加器**：正常问答轮子图不新建 `usage_context`，而是在父 `acc` 上打快照
    （CLI / 单测直调没有父账时退回独立 `usage_context`）；子调用仍写进整轮账本，
    `sub_outcomes.usage` 用 `mark/since` 的差值保留子账；快照在
@@ -1109,6 +1092,7 @@ ETA 就是最终送达时间；地址 / 电话不进 agent 上下文。详见 HA
 
 ```python
 agent.stream({"messages": messages},
+             config={"recursion_limit": 9999},
              stream_mode=["updates", "values"],
              subgraphs=True)
 ```
@@ -1116,26 +1100,19 @@ agent.stream({"messages": messages},
 `subgraphs=True` 后每个 chunk 是 `(namespace, mode, data)`：
 
 - **主层**（`namespace` 为空）：
-  - `task` 工具调用 → `delegate`（`agent` 为空，`detail=中文子任务名`）；
-  - 其他工具调用 → `tool`（`agent` 为空，`detail=中文动作名`）；
-  - `ToolMessage` → `result`（`agent` 为空，`detail="已完成"`）；
+  - 工具调用 → `tool`（`agent=买小购`，`detail=中文动作名`）；
+  - `ToolMessage` → `result`（`agent=买小购`，`detail="已完成"`）；
   - 有文本、无工具调用的 `AIMessage` → `reply`；
-- **子层**（`namespace` 非空）：
-  - 能查到中文名的图节点 → `node`（如「切片搜索」「判断检索充分性」）；
-  - 协议节点（`model`/`tools`）只报非 `task` 的工具调用 → `tool`；
-  - 子层的工具返回与文本**不回放** —— 子 agent 的结果最终以父层「工具返回」出现，
-    再报一次就是重复；
-- **`values` 只认主层**：检索图的 state 里也有 `messages` 键（subagent 适配键），
-  子层 values 混进来会把主 agent 的最终消息列表盖掉。
+- **子层**（`namespace` 非空）：2026-12-05 起没有 subagent，一律跳过（保留给未来子图）；
+- **`values` 只认主层**：只有主层的 `messages` 能更新最终消息，避免嵌套图的状态盖掉主 agent 的回复。
 
 **执行过程脱敏（2026-11-10）**：`Trace` 不暴露工具名、调用参数和工具返回原文。
-`stream_consumer.consume_stream` 用 `_TRACE_TOOL_LABELS` / `_TRACE_SUBAGENT_LABELS` 把内部工具名与
-subagent 名映射成中文动作（如 `search_products` → 「查询在售商品」、`product-kb` →
-「检索资料」）；`agent` 是执行主体名字（`买小购` / `产品知识库智能体` / `商品导购智能体` / `订单服务智能体`），
-`detail` 为中文动作或「已完成」；表单分支上报「整理表单信息」。前端 `traceLine` 统一渲染
-成「{子智能体名字}正在… / {子智能体名字}已完成一步」的口吻，并对旧历史里的 JSON 形状
-`detail` 做兜底隐藏。
-回归 `_check_trace_events` 断言事件 JSON 不含工具名、订单号、参数 JSON 与检索结果原文。
+`stream_consumer.consume_stream` 用 `TRACE_TOOL_LABELS` 把内部工具名映射成中文动作
+（如 `search_products` → 「查询在售商品」、`search_product_kb` → 「检索产品资料」）；
+`agent` 统一是「买小购」，`detail` 为中文动作或「已完成」；表单分支上报「整理表单信息」。
+前端 `traceLine` 统一渲染成「买小购正在… / 买小购已完成一步」的口吻，并对旧历史里的 JSON
+形状 `detail` 做兜底隐藏。回归 `_check_trace_events` 断言事件 JSON 不含工具名、订单号、
+参数 JSON 与检索结果原文。
 
 事件消费者：
 
@@ -1178,11 +1155,11 @@ subagent 名映射成中文动作（如 `search_products` → 「查询在售商
 
 | 取舍 | 选择 | 代价 |
 |---|---|---|
-| 编排框架 | deepagents | 生态年轻、坑未知；靠实测优先于纸面设计 |
+| 编排框架 | LangChain `create_agent` | 没有 deepagents 默认中间件；工具选择准确率需评测 |
 | 主 agent 模型 | DeepSeek 直连 | 多一把密钥；与百炼链路分开计费 |
 | 状态源 | `chat_message` | 没有图级恢复；但只有一份状态 |
-| 子 agent | 同步 `task`、隔离上下文 | 子 agent 不能反问用户；澄清只能主 agent 做 |
-| 规划 | 不启用 `write_todos` | 复杂任务没有显式计划；换来更低延迟与更少上下文 |
+| 工具编排 | 19 个工具直连主 agent | 工具多，选择准确率需 A/B；order-service 隔离价值待 eval 决定是否升级子图 |
+| 规划 | 不启用计划中间件 | 复杂任务没有显式计划；换来更低延迟与更少上下文 |
 | 事件流 | 自定义映射 | 需要维护一层事件语义；换来 HTTP/gRPC/CLI 同源 |
 
 ### 5.8 行动能力：失败分类 / 预检 / 批量 / 表单（2026-11-07）
@@ -1372,7 +1349,8 @@ refund_reason（选项由 Java 售后字典补全 → 提交生成带原因草�
   每轮最多多 2 次 flash 调用（校验 + 修复），单次约 ¥0.002–0.003，合计约 ¥0.005–0.007。
 - **提示词加固**（配合而非替代）：`main_agent.prompt` 加「事实纪律」；
   `answer_out.prompt` 限定只答所问、视觉描述只来自图注、不推断「手册没有」；
-  `order-service` 保留自己的「只转述工具返回」条款；导购 / 政策规则已并入主 agent 提示词（D44）。
+  `order-service` 的「只转述工具返回」条款已并入主 agent 提示词（D45）；
+  导购 / 政策规则同样在主 agent 提示词（D44）。
 - **实测**：台账「HAK 180 价格 1999 元，随机配件含电源线」，原文「2999 元，附赠
   烫金膜盒」→ 校验标出改价（critical）与赠品（critical），修复为「1999 元，随机配件
   包含电源线」，赠品句被删除（也出现过改写成「本轮资料未覆盖」的版本）。离线回归
@@ -1605,8 +1583,8 @@ prompt_tokens / completion_tokens / cache_hit_tokens / latency_ms / cost / ok / 
 
 - `MongoDBSaver(ttl=7天)`；2 秒连接超时 + 60 秒熔断；
 - Mongo 不可用 → `InMemorySaver`，服务照常问答/导入，但中断/续跑失效、重启丢失；
-- 查询图作为 subagent 时**不接 saver**：`task` 会把父 config 的 `thread_id`
-  带进子图，共用 saver 会把两张图写进同一个线程；
+- RAG 工具 `search_product_kb` **不接 saver**：主 agent 不接 checkpointer，
+  检索图也不需要跨轮恢复，直接用 `get_subagent_app()` 的无 saver 编译版；
 - 导入图接 saver，thread_id = `import_<task_id>`；启动时扫 `import_` 前缀续跑。
 
 ### 7.5 任务状态（Redis）
@@ -2219,15 +2197,15 @@ Ragas/DeepEval 属于「离线指标库」，当前 gold 集与断言还没到�
 
 | # | 决策 | 替代方案 | 为什么选它 | 代价 |
 |---|---|---|---|---|
-| 1 | RAG 降为无状态 `CompiledSubAgent`，历史归主 agent | RAG 自己维护多轮历史 | 只有一份会话状态，避免两张嘴打架 | 子图不能自己做指代消解，依赖主 agent 带上下文 |
-| 2 | 主 agent 用 deepagents | 手写 ReAct 循环 | 框架提供 task/子 agent/上下文隔离 | 生态年轻，坑未知；靠实测优先 |
+| 1 | RAG 降为无状态检索图，由 `search_product_kb` 工具同步调用，历史归主 agent | RAG 自己维护多轮历史 | 只有一份会话状态，避免两张嘴打架 | 检索图不能自己做指代消解，依赖主 agent 带上下文 |
+| 2 | 主 agent 用 LangChain `create_agent`（2026-12-05 取代 deepagents） | deepagents / 手写 ReAct 循环 | 框架提供 model↔tools 循环与流式，业务层保留 deadline / 停止 / 记账 | 没有 deepagents 默认中间件；工具选择准确率需评测 |
 | 3 | 主 agent 换 DeepSeek | 继续 qwen-plus | 派发可靠性 7/7 vs 4/6 | 多一把密钥；与百炼链路分开计费 |
 | 4 | 五路召回 + RRF + 重排 | 单路向量 + 阈值 | 覆盖语义/关系/外部信息；RRF 只看排名，抗尺度差异 | 延迟与成本高；需要重排收敛 |
 | 5 | `kb_chunks` 做 dense + sparse 混合检索，其他集合仍 dense-only | 全部稠密 / 全部混合 | 评测 hit 94.1% 但 MRR 仅 0.578，稀疏补型号/故障码词面命中；产品名/政策/话术短文本收益低，避免为统一增加复杂度 | 原生端点与稀疏索引；清空重建后旧评测 gold 失效 |
 | 6 | 本地优先分区，不做加权混排 | 本地/联网加权 | 实测混排 88% 第一名是联网，加权翻不过来 | 联网只能补充，可能漏掉更好的外部答案 |
 | 7 | 重排用相对断崖，不用绝对阈值 | 绝对分数阈值 | 分数尺度随 query 变化，绝对阈值是死参数 | 需要调 `GAP_RATIO`，样本少 |
 | 8 | 产品名确认字面优先 + 向量兜底 | 纯向量阈值 | 型号/别名向量不稳定，实测会循环追问 | 需要维护规范化规则；多命中退候选 |
-| 9 | 图内不再 interrupt，候选交主 agent | 保留 HITL 确认卡片 | subagent 同步、隔离上下文，子图反问会打架 | 用户确认变成新一轮任务，没有 resume |
+| 9 | 图内不再 interrupt，候选交主 agent | 保留 HITL 确认卡片 | 检索图同步、隔离上下文，子图反问会打架 | 用户确认变成新一轮任务，没有 resume |
 | 10 | 检索循环有界、每轮语义判定、**默认关**（打开=2 轮） | 每轮都判/无上限重试 | 结构红灯抓不到「证据像但不覆盖」，顶分与幻觉不相关；但实测打开后 claim 级幻觉反而从 0.1364 升到 0.1639（36 例同批），故不默认开 | 每轮 +2s 判定成本；判定用同模型当裁判，不能当指标 |
 | 11 | 意图锚 / 检索探针分离 | 直接复用改写后的 query 作答 | 循环改写不会把答案带偏 | 需要多一个 state 字段与 4 处查询口径 |
 | 12 | 循环耗尽回落第一轮证据 | 用最新一轮/最高分 | 一次糟糕改写最多浪费成本，不污染答案 | 可能放弃第二轮更好的证据 |
@@ -2366,8 +2344,8 @@ Ragas/DeepEval 属于「离线指标库」，当前 gold 集与断言还没到�
 | `prompts/judge_system.prompt` | judge 的系统提示（严格按证据、只输出 JSON） |
 | `prompts/answer_out_system.prompt` | 答案生成的系统提示（素材不是指令、不泄提示词） |
 | `prompts/rewrite_query_system.prompt` | 指代改写节点的系统提示 |
-| `prompts/order_service_system.prompt` | 保留的声明式子智能体 system prompt；`product_guide_system.prompt` / `policy_agent_system.prompt` 仍保留，但自 2026-12-05 起不再注册 |
-| `prompts/*_description.prompt` | 保留的子智能体 routing description（product-kb / order-service）；product-guide / policy-agent 的 description 已不再使用 |
+| `prompts/order_service_system.prompt` | 旧声明式 order-service 子智能体的 system prompt；D45 起不再注册（订单规则已并入 `main_agent.prompt`），文件暂留 |
+| `prompts/*_description.prompt` | 旧子智能体 routing description（product-kb / order-service / product-guide / policy-agent）；D44–D45 起全部不再注册，文件暂留 |
 | `prompts/knowledge_gap_draft.prompt` | 知识缺口 FAQ 草稿：可导入 Markdown、强制「待人工核实」、禁止编造 |
 | `prompts/tone_guide.prompt` | 话术规范（亲切口语 / 结论先行 / 篇幅 / 8 个场景模板）：**单一来源**，注入主 agent 与 `answer_out` |
 
@@ -2444,7 +2422,7 @@ optional 是有意的：旧 Java 客户端不发这两个字段时，服务端�
 - 本工具**不计算任何金额**，只把接口返回的订单数/实付/退款/净支出/优惠/均价、
   品类/店铺/商品 Top3 与年度月趋势排版成中文摘要；空数据返回「还没有已支付订单」，
   接口错误原样转述；
-- 主 agent 的 order-service 提示词要求：消费类问题必须调它、金额与排名只能来自返回值。
+- 主 agent 提示词要求：消费类问题必须调它、金额与排名只能来自返回值。
 
 ## 14. 正确性收口（批次 6，2026-11-23）
 

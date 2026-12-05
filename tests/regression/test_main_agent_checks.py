@@ -55,13 +55,13 @@ def _check_fact_ledger() -> list:
     problems = []
 
     class _FakeAgent:
-        def stream(self, input_, stream_mode=None, subgraphs=None):
+        def stream(self, input_, stream_mode=None, subgraphs=None, **kwargs):
             yield ((), "updates", {"model": {"messages": [AIMessage(
-                content="", tool_calls=[{"name": "task", "args": {
-                    "subagent_type": "product-kb", "description": "查烫金机"},
+                content="", tool_calls=[{"name": "search_product_kb", "args": {
+                    "query": "查烫金机"},
                     "id": "t1"}])]}})
             yield ((), "updates", {"tools": {"messages": [
-                ToolMessage(content="子代理返回内容", tool_call_id="t1")]}})
+                ToolMessage(content="工具返回内容", tool_call_id="t1")]}})
             yield ((), "values", {"messages": [HumanMessage(content="q"),
                                                 AIMessage(content="最终")]})
 
@@ -71,19 +71,19 @@ def _check_fact_ledger() -> list:
         problems.append("事实台账为空：主层 ToolMessage 没有被收集")
     else:
         first = ledger[0]
-        if first.get("tool") != "task:product-kb":
-            problems.append(f"子 agent 返回的来源标注不对：{first.get('tool')!r}")
-        if "子代理返回内容" not in (first.get("content") or ""):
-            problems.append(f"子 agent 返回内容丢失：{first.get('content')!r}")
+        if first.get("tool") != "search_product_kb":
+            problems.append(f"工具返回的来源标注不对：{first.get('tool')!r}")
+        if "工具返回内容" not in (first.get("content") or ""):
+            problems.append(f"工具返回内容丢失：{first.get('content')!r}")
     return problems
 
 def _check_report_tool_on_main_agent() -> list:
-    """回归：消费报告是主 agent 直接工具，不再挂在 order-service 子 agent 上。"""
+    """回归：消费报告是主 agent 直接工具，不在订单工具组里。"""
     problems: list = []
     if get_consumption_report not in MAIN_AGENT_TOOLS:
         problems.append("get_consumption_report 没挂到主 agent tools")
-    if get_consumption_report in ORDER_SUBAGENT.get("tools", []):
-        problems.append("get_consumption_report 仍挂在 order-service tools")
+    if get_consumption_report in ORDER_TOOLS:
+        problems.append("get_consumption_report 仍挂在订单工具组")
     prompt = load_prompt("main_agent")
     if "由你直接调用" not in prompt or "get_consumption_report" not in prompt:
         problems.append("提示词没说明主 agent 直接调用 get_consumption_report")
@@ -105,22 +105,6 @@ def _check_policy_tool_wired() -> list:
         problems.append("提示词没说明规则问题不要先查订单")
     if _TRACE_TOOL_LABELS.get("search_platform_policy") != "检索平台政策":
         problems.append("执行过程没配置检索平台政策的文案")
-    return problems
-
-def _check_prompt_assets_externalized() -> list:
-    """回归：保留的 subagent 的 description / system prompt 统一从 prompts/ 读取。"""
-    problems = []
-    pairs = [
-        (RAG_SUBAGENT, "description", "product_kb_description"),
-        (ORDER_SUBAGENT, "description", "order_service_description"),
-        (ORDER_SUBAGENT, "system_prompt", "order_service_system"),
-    ]
-    for config, key, prompt_name in pairs:
-        expected = load_prompt(prompt_name).strip()
-        if not expected:
-            problems.append(f"提示词文件为空：{prompt_name}.prompt")
-        elif config.get(key) != expected:
-            problems.append(f"{config.get('name')} 的 {key} 没有从 {prompt_name}.prompt 读取")
     return problems
 
 def _check_profile_tool_wired() -> list:
@@ -157,22 +141,53 @@ def _check_guide_tools_wired() -> list:
             problems.append(f"执行过程没配置 {label} 的文案")
     return problems
 
-def _check_subagent_registry_1_plus_2() -> list:
-    """回归：只注册 product-kb / order-service 两个 subagent，导购与政策不再占一层。"""
+def _check_search_product_kb_wrapper() -> list:
+    """回归：search_product_kb 复用 _rag_task，把答案文本作为工具结果返回。"""
     problems: list = []
     captured: dict = {}
-    real = _ma.create_deep_agent
-    _ma.create_deep_agent = lambda **kwargs: captured.update(kwargs) or object()
+    real = _ma._rag_task
+    _ma._rag_task = lambda payload: (
+        captured.update(payload) or {"messages": [AIMessage(content="检索答案")]})
+    try:
+        out = search_product_kb("怎么装")
+    finally:
+        _ma._rag_task = real
+    if out != "检索答案":
+        problems.append(f"search_product_kb 没返回 _rag_task 的答案：{out!r}")
+    messages = captured.get("messages") or []
+    if not messages or getattr(messages[-1], "content", "") != "怎么装":
+        problems.append(f"search_product_kb 没把 query 包成 HumanMessage：{messages!r}")
+    return problems
+
+def _check_main_agent_tools_and_builder() -> list:
+    """回归：主 agent 用 create_agent，工具覆盖各域，且不接 subagent / checkpointer。"""
+    problems: list = []
+    expected = [search_product_kb, *PRODUCT_GUIDE_TOOLS, search_platform_policy,
+                *ORDER_TOOLS, request_refund_reason_form, request_address_edit_form,
+                get_consumption_report, search_tone_faq]
+    missing = [getattr(t, "__name__", str(t)) for t in expected
+               if t not in MAIN_AGENT_TOOLS]
+    if missing:
+        problems.append(f"主 agent 工具缺：{missing}")
+    captured: dict = {}
+    real = _ma.create_agent
+    real_llm = _ma.get_llm_client
+    _ma.create_agent = lambda **kwargs: captured.update(kwargs) or object()
+    _ma.get_llm_client = lambda *a, **k: object()
     try:
         build_main_agent()
     except Exception as e:
         problems.append(f"构建主 agent 失败：{type(e).__name__}: {e}")
         return problems
     finally:
-        _ma.create_deep_agent = real
-    names = [s.get("name") for s in captured.get("subagents") or []]
-    if names != ["product-kb", "order-service"]:
-        problems.append(f"subagent 注册表应为 product-kb/order-service，实得 {names}")
+        _ma.create_agent = real
+        _ma.get_llm_client = real_llm
+    if captured.get("tools") is not MAIN_AGENT_TOOLS:
+        problems.append("build_main_agent 没把 MAIN_AGENT_TOOLS 传给 create_agent")
+    if "subagents" in captured:
+        problems.append("主 agent 仍在注册 subagent")
+    if captured.get("checkpointer") is not None:
+        problems.append("主 agent 不应接 checkpointer")
     return problems
 
 def _check_tone_faq_wired() -> list:
@@ -210,13 +225,13 @@ def _check_stream_delta_events() -> list:
 
     class _ToolChunk:
         content = ""
-        tool_call_chunks = [{"name": "task"}]
+        tool_call_chunks = [{"name": "search_product_kb"}]
 
     class _FakeAgent:
         def __init__(self):
             self.modes = None
 
-        def stream(self, inputs, stream_mode=None, subgraphs=False):
+        def stream(self, inputs, stream_mode=None, subgraphs=False, **kwargs):
             self.modes = list(stream_mode or [])
             if "messages" in self.modes:
                 yield ((), "messages", (_TextChunk(), {}))
@@ -234,7 +249,7 @@ def _check_stream_delta_events() -> list:
 
     # 只有文本（最终回答）时仍推 delta；内容在流结束时补发
     class _FinalAgent:
-        def stream(self, inputs, stream_mode=None, subgraphs=False):
+        def stream(self, inputs, stream_mode=None, subgraphs=False, **kwargs):
             yield ((), "messages", (_TextChunk(), {}))
             yield ((), "values", {"messages": []})
 
@@ -374,7 +389,7 @@ def _check_run_recorded() -> list:
         """打桩主 agent：只按 _consume_stream 的协议吐两个 chunk
         （subgraphs=True 后 chunk 是 (namespace, mode, data) 三元组，主层 namespace 为空元组）"""
 
-        def stream(self, input_, stream_mode=None, subgraphs=None):
+        def stream(self, input_, stream_mode=None, subgraphs=None, **kwargs):
             yield ((), "updates", {"model": {"messages": [AIMessage(content="打桩回复")]}})
             yield ((), "values", {"messages": [HumanMessage(content="问题"),
                                                 AIMessage(content="打桩回复")]})
@@ -440,7 +455,7 @@ def _check_budget_deadline() -> list:
     :return: 问题描述列表，空表示通过
     """
     class _FakeAgent:
-        def stream(self, input_, stream_mode=None, subgraphs=None):
+        def stream(self, input_, stream_mode=None, subgraphs=None, **kwargs):
             yield ((), "updates", {"model": {"messages": []}})
 
     problems = []
@@ -456,36 +471,22 @@ def _check_budget_deadline() -> list:
 
 def _check_trace_events() -> list:
     """
-    离线自测：事件流的**分层映射**（M5 —— `subgraphs=True` 之后子图事件才冒得上来）
+    离线自测：主层工具调用的执行流映射（无 subagent）
 
-    构造一段与真流同形状的假流（2026-10-14 对真实链路实测的形状：chunk 是
-    `(namespace, mode, data)` 三元组）并断言映射规则：
-    检索图节点 → `node` 事件（中文名、带 subagent 来源）；子层工具返回**不重复报**
-    （父层「工具返回」才报）；子层声明式 subagent 的工具调用 → `tool` 事件。
-    执行过程只能出现用户可读动作：**不得**带工具名、工具参数或工具返回原文。
-
-    末尾刻意塞一个**迟到的子层 values** chunk：两张图的 state 里都有 `messages` 键，
-    「只认主层 values」这道过滤要是没了，它会顶掉主 agent 的最终消息（这条抓得住）。
+    构造与 `create_agent` 同形状的 3 元 chunk：model 发 `search_product_kb` 调用，
+    tools 节点回 ToolMessage，最后生成回复。断言 tool / result / reply 三步、
+    agent=买小购，且执行过程不泄露工具名、参数或工具返回原文。
     """
     class _FakeAgent:
-        def stream(self, input_, stream_mode=None, subgraphs=None):
+        def stream(self, input_, stream_mode=None, subgraphs=None, **kwargs):
             yield ((), "updates", {"model": {"messages": [AIMessage(
-                content="", tool_calls=[{"name": "task", "args": {
-                    "subagent_type": "product-kb", "description": "查烫金机"}, "id": "t1"}])]}})
-            yield (("tools:t1",), "updates", {"node_item_name_confirm": {"item_names": ["x"]}})
-            yield (("tools:t1",), "updates", {"node_rrf": {"rrf_chunks": []}})
-            # 子层工具返回：不报（父层那条「工具返回」才是结果）
-            yield (("tools:t1",), "updates", {"tools": {"messages": [
-                ToolMessage(content="子层工具返回", tool_call_id="x1")]}})
-            # 子层声明式 subagent 的内部工具调用：报 tool（仍在子 agent 执行期间）
-            yield (("tools:t2",), "updates", {"model": {"messages": [AIMessage(
-                content="", tool_calls=[{"name": "query_order", "args": {"order_id": "1"}, "id": "o1"}])]}})
+                content="", tool_calls=[{"name": "search_product_kb", "args": {
+                    "query": "查烫金机"}, "id": "t1"}])]}})
             yield ((), "updates", {"tools": {"messages": [
                 ToolMessage(content="检索结果", tool_call_id="t1")]}})
-            yield ((), "values", {"messages": [HumanMessage(content="q"), AIMessage(content="最终")]})
+            yield ((), "values", {"messages": [HumanMessage(content="q"),
+                                                AIMessage(content="最终")]})
             yield ((), "updates", {"model": {"messages": [AIMessage(content="最终")]}})
-            # 迟到的子层 values（刻意构造）：不得顶掉上面主层的最终消息
-            yield (("tools:t9",), "values", {"messages": [AIMessage(content="迟到的子图值")]})
 
     problems = []
     events: list = []
@@ -493,31 +494,24 @@ def _check_trace_events() -> list:
 
     got = [(e.get("kind"), e.get("agent"), e.get("detail")) for e in events]
     expect = [
-        ("delegate", "产品知识库智能体", "检索资料"),
-        ("node", "产品知识库智能体", "确认问题产品"),
-        ("node", "产品知识库智能体", "倒排融合"),
-        ("tool", "产品知识库智能体", "查询订单"),
-        ("result", "产品知识库智能体", "已完成"),
+        ("tool", "买小购", "检索产品资料"),
+        ("result", "买小购", "已完成"),
         ("reply", "买小购", "生成回复（2 字符）"),
     ]
     if got != expect:
         problems.append(f"事件序列不对：\n        实得 {got}\n        期望 {expect}")
-    for e in events:
-        if e.get("kind") == "node" and e.get("agent") != "产品知识库智能体":
-            problems.append(f"子层节点事件没带可读来源：{e!r}")
-            break
-    leaked = [x for x in ("product-kb", "query_order", "order_id", "检索结果", "查烫金机")
+    leaked = [x for x in ("search_product_kb", "query", "查烫金机", "检索结果")
               if x in json.dumps(events, ensure_ascii=False)]
     if leaked:
         problems.append(f"执行过程泄露内部信息：{leaked}")
     if len(final_messages) != 2 or getattr(final_messages[-1], "content", "") != "最终":
         problems.append(
-            f"最终消息被子层 values 顶掉了：{[getattr(m, 'content', m) for m in final_messages]!r}")
+            f"最终消息不对：{[getattr(m, 'content', m) for m in final_messages]!r}")
     return problems
 
-def _check_subagent_images_channel() -> list:
+def _check_rag_tool_images_channel() -> list:
     """
-    离线自测：subagent 配图走**结构化通道**进入 final 事件与会话存档（M5）
+    离线自测：RAG 工具的配图走**结构化通道**进入 final 事件与会话存档（M5）
 
     打桩检索图（不调模型、不碰 Milvus）+ 打桩主 agent 的流；流里**真的调 `_rag_task`**
     两次（模拟复合场景重复派发）。断言：
@@ -543,7 +537,7 @@ def _check_subagent_images_channel() -> list:
     relayed: list = []          # 喂给主 agent 的 ToolMessage 文本（文本通道退役的物证）
 
     class _FakeAgent:
-        def stream(self, input_, stream_mode=None, subgraphs=None):
+        def stream(self, input_, stream_mode=None, subgraphs=None, **kwargs):
             tool_msgs = []
             for i in (1, 2):        # 两次派发：同一个 URL 出现多遍，验证去重
                 out = _rag_task({"messages": [HumanMessage(content=f"打桩任务{i}")]})
@@ -622,7 +616,7 @@ def _check_web_toggle_wired() -> list:
                     "need_confirm": False, "clarify": {}, "cancelled": False}
 
     class _FakeAgent:
-        def stream(self, input_, stream_mode=None, subgraphs=None):
+        def stream(self, input_, stream_mode=None, subgraphs=None, **kwargs):
             captured["ctx_flag"] = _ENABLE_WEB_SEARCH.get()
             _rag_task({"messages": [HumanMessage(content="打桩任务")]})
             yield ((), "updates", {"model": {"messages": [AIMessage(content="回复")]}})
@@ -667,7 +661,7 @@ def _check_history_trace() -> list:
 
     守的回归（M5.1，用户要求「历史里要有执行过程」）：`run_main_agent` 把 step 事件
     收集、写进 assistant 消息的 `trace` 字段。打桩流含一次派发 + 一次工具返回 +
-    一次生成回复，断言三条都在档，且只保留用户可读文案（不含内部 subagent 名）。
+    一次生成回复，断言三条都在档，且只保留用户可读文案（不含内部工具名）。
 
     :return: 问题描述列表，空表示通过
     """
@@ -675,10 +669,10 @@ def _check_history_trace() -> list:
     from app.clients.mongo_run_clients import get_query_run_tool
 
     class _FakeAgent:
-        def stream(self, input_, stream_mode=None, subgraphs=None):
+        def stream(self, input_, stream_mode=None, subgraphs=None, **kwargs):
             yield ((), "updates", {"model": {"messages": [AIMessage(
-                content="", tool_calls=[{"name": "task", "args": {
-                    "subagent_type": "product-kb", "description": "查烫金机"}, "id": "t1"}])]}})
+                content="", tool_calls=[{"name": "search_product_kb", "args": {
+                    "query": "查烫金机"}, "id": "t1"}])]}})
             yield ((), "updates", {"tools": {"messages": [
                 ToolMessage(content="检索结果", tool_call_id="t1")]}})
             yield ((), "updates", {"model": {"messages": [AIMessage(content="最终回复")]}})
@@ -696,12 +690,12 @@ def _check_history_trace() -> list:
         saved = list(col.find({"session_id": sid, "role": "assistant"}))
         tr = (saved[-1].get("trace") if saved else None) or []
         kinds = [t.get("kind") for t in tr]
-        if kinds != ["delegate", "result", "reply"]:
-            problems.append(f"执行流没随存档落全（应含派发/返回/生成回复）：{tr!r}")
-        elif tr[0].get("agent") != "产品知识库智能体" or tr[0].get("detail") != "检索资料":
-            problems.append(f"派发事件形状不对：{tr[0]!r}")
-        elif "product-kb" in json.dumps(tr, ensure_ascii=False):
-            problems.append(f"存档执行流泄露内部 subagent 名：{tr!r}")
+        if kinds != ["tool", "result", "reply"]:
+            problems.append(f"执行流没随存档落全（应含工具/返回/生成回复）：{tr!r}")
+        elif tr[0].get("agent") != "买小购" or tr[0].get("detail") != "检索产品资料":
+            problems.append(f"工具事件形状不对：{tr[0]!r}")
+        elif "search_product_kb" in json.dumps(tr, ensure_ascii=False):
+            problems.append(f"存档执行流泄露内部工具名：{tr!r}")
     except Exception as e:
         problems.append(f"跑执行流存档时抛异常：{type(e).__name__}: {e}")
     finally:
@@ -1215,10 +1209,10 @@ PURE_CHECKS = [
     ("_check_fact_ledger", _check_fact_ledger),
     ("_check_report_tool_on_main_agent", _check_report_tool_on_main_agent),
     ("_check_policy_tool_wired", _check_policy_tool_wired),
-    ("_check_prompt_assets_externalized", _check_prompt_assets_externalized),
     ("_check_profile_tool_wired", _check_profile_tool_wired),
     ("_check_guide_tools_wired", _check_guide_tools_wired),
-    ("_check_subagent_registry_1_plus_2", _check_subagent_registry_1_plus_2),
+    ("_check_search_product_kb_wrapper", _check_search_product_kb_wrapper),
+    ("_check_main_agent_tools_and_builder", _check_main_agent_tools_and_builder),
     ("_check_tone_faq_wired", _check_tone_faq_wired),
     ("_check_self_intro_capabilities", _check_self_intro_capabilities),
     ("_check_stream_delta_events", _check_stream_delta_events),
@@ -1237,7 +1231,7 @@ MONGO_CHECKS = [
     ("_check_entry_guardrail", _check_entry_guardrail),
     ("_check_safety_shortcut", _check_safety_shortcut),
     ("_check_run_recorded", _check_run_recorded),
-    ("_check_subagent_images_channel", _check_subagent_images_channel),
+    ("_check_rag_tool_images_channel", _check_rag_tool_images_channel),
     ("_check_web_toggle_wired", _check_web_toggle_wired),
     ("_check_history_trace", _check_history_trace),
 ]

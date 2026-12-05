@@ -1,5 +1,4 @@
-"""平台政策子智能体。"""
-from app.agent.subagents.policy_agent.agent import POLICY_SUBAGENT
+"""平台政策工具（主 Agent 直连）。"""
 from app.agent.subagents.policy_agent.api.tools import search_platform_policy
 
-__all__ = ["POLICY_SUBAGENT", "search_platform_policy"]
+__all__ = ["search_platform_policy"]

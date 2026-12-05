@@ -60,14 +60,14 @@
     <line x1="809" y1="82" x2="809" y2="76" stroke="#6a4fd8" stroke-width="1.8" stroke-linecap="round"/>
     <circle cx="809" cy="75" r="1.8" fill="#6a4fd8"/>
     <text x="832" y="92" font-size="14" font-weight="700" fill="#1f2937">买小购 主 Agent</text>
-    <text x="832" y="110" font-size="9.5" fill="#6b7280">deepagents · gRPC 8003</text>
+    <text x="832" y="110" font-size="9.5" fill="#6b7280">create_agent · gRPC 8003</text>
   </g>
   <g>
     <ellipse cx="1208" cy="84" rx="12" ry="4.5" fill="none" stroke="#6a4fd8" stroke-width="1.8"/>
     <path d="M1196,84 v14 c0,2.5 5.4,4.5 12,4.5 s12,-2 12,-4.5 v-14" fill="none" stroke="#6a4fd8" stroke-width="1.8"/>
     <path d="M1196,91 c0,2.5 5.4,4.5 12,4.5 s12,-2 12,-4.5" fill="none" stroke="#6a4fd8" stroke-width="1.4"/>
     <text x="1230" y="92" font-size="14" font-weight="700" fill="#1f2937">专业节点与数据</text>
-    <text x="1230" y="110" font-size="9.5" fill="#6b7280">subagent / 直连工具 · 检索图 · 存储</text>
+    <text x="1230" y="110" font-size="9.5" fill="#6b7280">工具组 · 检索图 · 存储</text>
   </g>
   <g>
     <path d="M1514,82 h28 a4,4 0 0 1 4,4 v14 a4,4 0 0 1 -4,4 h-15 l-7,6 v-6 h-6 a4,4 0 0 1 -4,-4 v-14 a4,4 0 0 1 4,-4 z" fill="none" stroke="#1f9d6a" stroke-width="1.8" stroke-linejoin="round"/>
@@ -86,10 +86,10 @@
   <text x="738" y="348" text-anchor="middle" font-size="9" fill="#3b6fd6">gRPC 8003</text>
   <path d="M968,358 H986" fill="none" stroke="#3b6fd6" stroke-width="1.8" marker-end="url(#m-blue)"/>
 
-  <!-- 主 Agent 派发 subagent / 直连工具 -->
+  <!-- 主 Agent 调用工具 -->
   <path d="M1170,358 H1206" fill="none" stroke="#6a4fd8" stroke-width="1.8" marker-end="url(#m-purple)"/>
 
-  <!-- subagent -> 汇总作答 -->
+  <!-- 工具结果 -> 汇总作答 -->
   <path d="M1400,500 V520 H1047 V526" fill="none" stroke="#6a4fd8" stroke-width="1.8" marker-end="url(#m-purple)"/>
 
   <!-- 汇总作答 -> SSE -->
@@ -203,24 +203,24 @@
     <text x="1014" y="310" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">5</text>
     <text x="1034" y="311" font-size="13.5" font-weight="700" fill="#1f2937">主 Agent 编排</text>
     <text x="1006" y="340" font-size="10" fill="#334155">读会话历史（按 user 过滤）</text>
-    <text x="1006" y="359" font-size="10" fill="#334155">deepagents：model ↔ tools</text>
-    <text x="1006" y="378" font-size="10" fill="#334155">派发 / 转述 / 澄清</text>
+    <text x="1006" y="359" font-size="10" fill="#334155">create_agent：model ↔ tools</text>
+    <text x="1006" y="378" font-size="10" fill="#334155">调工具 / 转述 / 澄清</text>
     <text x="1006" y="397" font-size="10" fill="#334155">唯一对用户说话的「嘴」</text>
     <text x="1006" y="418" font-size="9.6" fill="#7a8496">会话归属校验（agent 侧）</text>
   </g>
-  <text x="990" y="452" font-size="9.6" fill="#6a4fd8">唯一「嘴」· 工具 / subagent 只回结果</text>
+  <text x="990" y="452" font-size="9.6" fill="#6a4fd8">唯一「嘴」· 工具只回结果</text>
 
-  <!-- subagent 容器 -->
+  <!-- 工具容器 -->
   <g>
     <rect x="1210" y="140" width="270" height="360" rx="12" fill="#fbfaff" stroke="#6a4fd8" stroke-width="1.4"/>
     <circle cx="1234" cy="166" r="11" fill="#6a4fd8"/>
     <text x="1234" y="170" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">6</text>
-    <text x="1254" y="171" font-size="13.5" font-weight="700" fill="#1f2937">subagent / 直连工具</text>
-    <text x="1254" y="189" font-size="9.4" fill="#7a8496">subagent 隔离 · 导购 / 政策直连</text>
+    <text x="1254" y="171" font-size="13.5" font-weight="700" fill="#1f2937">工具组 / 检索图</text>
+    <text x="1254" y="189" font-size="9.4" fill="#7a8496">全部直连主 Agent · 无子代理</text>
 
     <!-- 产品知识库 -->
     <rect x="1222" y="200" width="246" height="100" rx="9" fill="#ffffff" stroke="#c9bdf2" stroke-width="1.2"/>
-    <text x="1232" y="219" font-size="11.4" font-weight="700" fill="#4c3a9e">产品知识库（subagent · 检索图）</text>
+    <text x="1232" y="219" font-size="11.4" font-weight="700" fill="#4c3a9e">产品知识库（search_product_kb 工具）</text>
     <text x="1232" y="237" font-size="9.8" fill="#334155">产品确认 → 五路召回 → RRF</text>
     <text x="1232" y="253" font-size="9.8" fill="#334155">→ 重排 → 证据判定</text>
     <text x="1232" y="270" font-size="9.2" fill="#5b6577">dense+sparse · HyDE · BM25</text>
@@ -228,17 +228,17 @@
 
     <!-- 商品导购 -->
     <rect x="1222" y="308" width="246" height="42" rx="8" fill="#ffffff" stroke="#c9bdf2" stroke-width="1.2"/>
-    <text x="1232" y="325" font-size="11.2" font-weight="700" fill="#4c3a9e">商品导购（主 Agent 直连）</text>
+    <text x="1232" y="325" font-size="11.2" font-weight="700" fill="#4c3a9e">商品导购（工具组）</text>
     <text x="1232" y="341" font-size="9.2" fill="#5b6577">关键词 / 分类 / 价格 / 语义 → 商品卡</text>
 
     <!-- 订单服务 -->
     <rect x="1222" y="358" width="246" height="42" rx="8" fill="#ffffff" stroke="#c9bdf2" stroke-width="1.2"/>
-    <text x="1232" y="375" font-size="11.2" font-weight="700" fill="#4c3a9e">订单服务（subagent）</text>
+    <text x="1232" y="375" font-size="11.2" font-weight="700" fill="#4c3a9e">订单服务（工具组）</text>
     <text x="1232" y="391" font-size="9.2" fill="#5b6577">查订单 · 地址 · 下单/退款/催办草稿</text>
 
     <!-- 平台政策 -->
     <rect x="1222" y="408" width="246" height="42" rx="8" fill="#ffffff" stroke="#c9bdf2" stroke-width="1.2"/>
-    <text x="1232" y="425" font-size="11.2" font-weight="700" fill="#4c3a9e">平台政策（主 Agent 直连）</text>
+    <text x="1232" y="425" font-size="11.2" font-weight="700" fill="#4c3a9e">平台政策（工具）</text>
     <text x="1232" y="441" font-size="9.2" fill="#5b6577">MySQL 章节原文 + Milvus 召回</text>
 
     <text x="1232" y="472" font-size="9.2" fill="#7a8496">工具回调 Java：订单 / 目录 / 草稿</text>
@@ -251,7 +251,7 @@
     <circle cx="954" cy="556" r="11" fill="#6a4fd8"/>
     <text x="954" y="560" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">7</text>
     <text x="974" y="561" font-size="14" font-weight="700" fill="#1f2937">汇总作答（主 Agent）</text>
-    <text x="946" y="590" font-size="10.4" fill="#334155">汇总工具 / subagent 结果</text>
+    <text x="946" y="590" font-size="10.4" fill="#334155">汇总工具结果</text>
     <text x="946" y="609" font-size="10.4" fill="#334155">引用 / 配图 / 商品卡 / 表单</text>
     <text x="946" y="626" font-size="9.6" fill="#7a8496">输出护栏（检索子图）</text>
   </g>

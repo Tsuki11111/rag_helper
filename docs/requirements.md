@@ -23,7 +23,7 @@
   本仓库**不再提供任何自用页面**（聊天 `chat.html` / 导入 `import.html` / 评测台 `eval.html` 均删除），
   用户界面与管理界面全部由平台侧提供；本服务只保留 gRPC 与管理端 HTTP 接口。**单栈启动模式已移除。**
   非真实运营，但对 Java 侧走真实链路。
-- **技术路线**：deepagents 主 agent 编排，原检索图降为 subagent（详见 architecture §1）。
+- **技术路线**：LangChain `create_agent` 主 agent 编排，检索图包成 `search_product_kb` 工具（详见 architecture §1 / D45）。
 
 ## 1. 利益相关方与使用场景
 
@@ -61,9 +61,9 @@
 
 | 能力域 | 能力 | 关键约束 |
 |---|---|---|
-| `product-kb`（subagent） | 检索图作答：五路召回（向量 / HyDE / BM25 / 图谱 / 联网）→ RRF → 重排 → 充分性判定 →（不足则改写再检索，最多 2 轮）→ 生成；答案带「图 N」配图引用 | 只对已导入文档作答；无证据时兜底拒答，不许编造 |
-| `product-guide`（主 Agent 直连工具） | 关键词 / 分类 / 价格搜索商品目录；关键词不足时自动语义检索；返回商品卡（价格、库存、销量、评分、店铺、SKU） | 商品卡按最终回复引用裁剪，不挂中间候选 |
-| `order-service`（subagent） | 查订单与物流摘要；列出收货地址；准备下单 / 退款 / 催发货 / 催退款草稿 | **只 prepare 不执行**；订单视图不含收货人/电话/地址；只能看当前用户 |
+| `product-kb`（主 Agent 工具 `search_product_kb`） | 检索图作答：五路召回（向量 / HyDE / BM25 / 图谱 / 联网）→ RRF → 重排 → 充分性判定 →（不足则改写再检索，最多 2 轮）→ 生成；答案带「图 N」配图引用 | 只对已导入文档作答；无证据时兜底拒答，不许编造 |
+| `product-guide`（主 Agent 直连工具） | 关键词 / 分类 / 价格搜索商品目录；关键词不足时自动语义检索；返回商品卡（价格、库存、销量、评分、店铺、SKU） | 商品卡按最终引用裁剪，不挂中间候选 |
+| `order-service`（主 Agent 直连工具组） | 查订单与物流摘要；列出收货地址；准备下单 / 退款 / 催发货 / 催退款草稿 | **只 prepare 不执行**；订单视图不含收货人/电话/地址；只能看当前用户 |
 | 平台政策（`search_platform_policy`，主 Agent 直连工具） | 政策章节原文检索（用户协议 / 隐私 / 退换货 / 商家规范），返回标题、章节、版本与命中原文 | 只引用命中原文，不解释未命中的条款，不扩大承诺 |
 
 ### 2.4 会话与多用户
@@ -793,8 +793,8 @@ subagent description。
 **目标**：`product-kb` / `product-guide` / `order-service` / `policy-agent` 使用同一套
 分层目录，降低 `main_agent.py` 与共享 `app/agent/tools` 的耦合。
 
-> 2026-12-05 更新：其中 `product-guide` / `policy-agent` 已拍平为主 agent 直连工具域，
-> 不再注册 subagent；目录骨架保留（D44）。
+> 2026-12-05 更新：D45 起四个域都不再注册 subagent；`product-kb` 包成
+> `search_product_kb` 工具，`order-service` 是工具组，导购 / 政策直连；目录骨架保留。
 
 **统一骨架**：
 
@@ -1141,7 +1141,7 @@ CI 起 Milvus 容器（Milvus 集成用例在 CI 自动 SKIP）。
 |---|---|
 | 产品 / 商品 | **产品** = 文档描述的产品主体（`item_name`）；**商品** = 平台商品目录里的条目（ProductCard） |
 | `item_name` | 产品主体标识；变量名与集合名（`ITEM_NAME_COLLECTION`）保持不变 |
-| subagent | 主 agent 下的**两个**子智能体：`product-kb` / `order-service`；导购（product-guide）与平台政策（policy-agent）自 2026-12-05 起是主 agent 直连工具域，不再注册 subagent |
+| subagent | 历史术语：2026-12-05 起主 agent 不再使用 subagent，所有能力都是工具（D45）；旧文档里的四个子智能体 = product-kb / product-guide / order-service / policy-agent |
 | `session_id` / `run_id` / `trace_id` | 会话 / 一轮问答 / 一次可归因调用链；`run_id` 同时是暂停令牌与检查点 thread |
 | `outcome` | 一轮问答的六档结局（含 `waiting_user` 等），用于运行记录与报表 |
 | M / P / E 编号 | `M0–M13` 里程碑；`P0–P5` 评估阶段；`E1–E6` 评估环节 |

@@ -1,19 +1,14 @@
 """
-主 agent（deepagents）—— 买小购（一次买够平台客服智能体）的唯一「嘴」
+主 agent（LangChain `create_agent`）—— 买小购（一次买够平台客服智能体）的唯一「嘴」
 
-进化形态见 evolution-plan §1：主 agent 用 deepagents 编排，RAG 检索图（本仓库的
-查询链路）降为它的一个 subagent（`product-kb`）；将来的业务 subagent（查订单等）持续追加。
+2026-12-05 起不再使用 deepagents：主 agent 用 LangChain `create_agent`
+（底层编译成 LangGraph），所有能力以工具形式挂上来：
+- `search_product_kb`：包住现有 RAG 检索图（无 checkpointer），返回紧凑答案 + 图片侧通道
+- `ORDER_TOOLS`：订单查询 / 地址 / 下单·退款·催办草稿（只 prepare，Java 确认执行）
+- 导购 4 工具、平台政策 1 工具、表单、消费报告、话术
 
-M2/M3 的范畴：本地 CLI 闭环 —— 问题 → 主 agent 派发 `task` → 各 subagent 干活
-→ 主 agent 转述；并确认主 agent 自己的模型调用入账。
-
-两个 subagent 各代表一种形态：
-- `product-kb`：**CompiledSubAgent** —— 收一张现成编译好的图（检索链路）
-- `order-service`：**字典式声明**（tools + system_prompt，框架自动编译）—— 普通「工具型」子 agent；
-  M7 起工具回调 Java 的 `/internal/agent/orders/query` 查真实订单（票据经 metadata 下发）
-
-2026-12-05 起，`product-guide` 与 `policy-agent` 不再作为 subagent 注册：
-这两域工具直接挂在主 agent 上（见 `MAIN_AGENT_TOOLS`），少一次串行 LLM 与 task 转述。
+主 agent 仍从 Mongo 读最近历史，不接 checkpointer；deadline / stop / usage / 表单 / 票据
+仍在 `run_main_agent` 这一层。
 
 运行（命令行闭环）：
     .venv/Scripts/python.exe -m app.agent.runtime.main_agent "烫金机盒怎么装膜?"
@@ -30,7 +25,7 @@ from dataclasses import dataclass, field
 from contextvars import ContextVar
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
-from deepagents import create_deep_agent
+from langchain.agents import create_agent
 
 from app.clients.redis_clients import (
     REDIS_DOWN_ERRORS,
@@ -53,7 +48,7 @@ from app.agent.subagents.order_service.application.graphs.refund import run_urge
 from app.agent.subagents.order_service.application.graphs.order_confirmed import (
     run_order_confirmed,
 )
-from app.agent.subagents.order_service.agent import ORDER_SUBAGENT
+from app.agent.subagents.order_service.api.tools import ORDER_TOOLS
 from app.agent.subagents.policy_agent.api.tools import search_platform_policy
 from app.agent.subagents.product_guide.api.tools import PRODUCT_GUIDE_TOOLS
 from app.agent.tools.report_tools import get_consumption_report
@@ -77,12 +72,7 @@ from app.agent.runtime.stream_consumer import (
 )
 from app.agent.runtime.trace_labels import (
     TRACE_MAIN_AGENT as _TRACE_MAIN_AGENT,
-    TRACE_SUBAGENT_ACTIONS as _TRACE_SUBAGENT_ACTIONS,
-    TRACE_SUBAGENT_NAMES as _TRACE_SUBAGENT_NAMES,
     TRACE_TOOL_LABELS as _TRACE_TOOL_LABELS,
-    trace_subagent_action as _trace_subagent_action,
-    trace_subagent_name as _trace_subagent_name,
-    trace_tool_label as _trace_tool_label,
 )
 from app.agent.runtime.tool_context import reset_tool_context, set_tool_context
 from app.core import stage_timing
@@ -102,7 +92,6 @@ from app.core.logger import logger
 from app.core.request_context import bind_context, raw_context, reset_context
 from app.core.usage_tracker import usage_context
 from app.lm.lm_utils import get_llm_client
-from app.agent.subagents.product_kb.agent import build_product_kb_subagent
 from app.agent.subagents.product_kb.application.graph import get_subagent_app
 from app.agent.subagents.product_kb.application.product_resolver import resolve_product
 from app.agent.subagents.product_kb.domain.outcome import (
@@ -302,20 +291,16 @@ def _build_sub_outcome(final: dict, *, question: str, sid: str, sub_usage: dict,
 
 def _rag_task(payload: dict) -> dict:
     """
-    RAG 检索图作为 subagent 的适配层（deepagents 的 `task` 工具调它）
+    RAG 检索图的工具适配层（`search_product_kb` 调它）。
 
-    输入契约（对照 deepagents 0.7.23 `middleware/subagents.py` 实测）：
-      `{"messages": [HumanMessage(任务描述)], ...父 state 里未被排除的其余键}`
-      —— task 工具固定塞一条 HumanMessage(description)，所以从 messages 里取
-      最后一条 user/human 消息即任务描述。
-    输出契约：**必须返回含 `messages` 的 dict**；主 agent 取其中**最后一条有文本的
-      `AIMessage`** 作为工具结果（`_return_command_with_state_update`）。
+    入参：`{"messages": [HumanMessage(query)]}`；出参：`{"messages": [AIMessage(answer)]}`。
+    检索图本身仍是既有资产（五路召回 / RRF / 重排 / 有界循环），这里只做入口适配。
 
-    另外三条刻意的约定：
-    - `is_stream=False`：子 agent 没有 SSE 队列，流式分支只会推给空气
-    - 用 `get_subagent_app()`（**不带 checkpointer** 的编译版）：task 调用会带上
-      主 agent 的 config（含 thread_id），共用 saver 会把两张图的检查点写进同一个 thread
-    - 复用父累加器：账目与日志归因到这次子调用；子图记账同时并入整轮账本
+    三条刻意的约定：
+    - `is_stream=False`：检索图没有 SSE 队列，流式分支只会推给空气
+    - 用 `get_subagent_app()`（**不带 checkpointer** 的编译版）：主 agent 不接 saver，
+      检索图也不需要跨轮恢复；函数名保留历史叫法，避免动图资产
+    - 复用父累加器：账目与日志归因到这次工具调用；子图记账同时并入整轮账本
       （没有父累加器时退回独立 `usage_context`）；session 是临时的，
       跑完 `clear_task` 清掉进度记录
     """
@@ -367,7 +352,19 @@ def _rag_task(payload: dict) -> dict:
         clear_task(sid)
 
 
-RAG_SUBAGENT = build_product_kb_subagent(_rag_task)
+def search_product_kb(query: str) -> str:
+    """检索产品说明书 / 用户手册，回答怎么用、怎么安装、故障怎么处理、参数是什么。
+
+    用户原话和已知产品型号一起传入（例如从订单里拿到的型号），描述越具体检索越准。
+    只返回检索图的紧凑答案；配图走平台侧通道（不把裸 URL 写在正文里）。
+    知识库没有就如实返回没查到，不要用通用知识补操作步骤。
+    """
+    result = _rag_task({"messages": [HumanMessage(content=query)]})
+    messages = result.get("messages") or []
+    if not messages:
+        return "检索没有返回可用内容，请换一种问法或确认产品型号。"
+    text = str(getattr(messages[-1], "content", "") or "").strip()
+    return text or "检索没有返回可用内容，请换一种问法或确认产品型号。"
 
 
 def main_agent_system_prompt() -> str:
@@ -379,39 +376,39 @@ def main_agent_system_prompt() -> str:
     return load_prompt("main_agent").rstrip() + "\n\n" + load_prompt("tone_guide").strip() + "\n"
 
 
-# 主 agent 直接挂的工具：表单 + 消费报告 + 话术 + 商品导购 + 平台政策。
-# 2026-12-05：product-guide / policy-agent 从子 agent 拍平到这里 —— 这两域工具少、
-# 上下文强依赖本轮对话，独立 subagent 只会多一次串行 LLM 和 task 转述。
+# 主 agent 直接挂的工具：产品检索 + 导购 + 政策 + 订单 + 表单 + 消费报告 + 话术。
+# 2026-12-05：不再注册 subagent；search_product_kb 内部跑编译好的检索图，
+# order-service 的 9 个工具直接作为工具组挂上来（只 prepare，Java 确认执行）。
 MAIN_AGENT_TOOLS = [
+    search_product_kb,
+    *PRODUCT_GUIDE_TOOLS,
+    search_platform_policy,
+    *ORDER_TOOLS,
     request_refund_reason_form,
     request_address_edit_form,
     get_consumption_report,
     search_tone_faq,
-    *PRODUCT_GUIDE_TOOLS,
-    search_platform_policy,
 ]
 
 
 def build_main_agent():
-    """组装主 agent。model 用带记账 callback 的 DeepSeek 官方 API 客户端 —— 主 agent 调用也入账
+    """组装主 agent（LangChain create_agent）。
 
-    走独立端点（不是百炼）：派发可靠性是这层的命门，qwen-plus 在同一提示词下
+    model 用带记账 callback 的 DeepSeek 官方 API 客户端 —— 主 agent 调用也入账。
+    走独立端点（不是百炼）：工具选择可靠性是这层的命门，qwen-plus 在同一提示词下
     会随机跳过检索（HANDOFF §3.44）；改用 deepseek-v4.1-flash 直连官方 API。
     """
     if not lm_config.main_agent_api_key:
         raise RuntimeError(
             "主 agent 配置缺失：请在 .env 里配置 DEEPSEEK_API_KEY（DeepSeek 官方 API 密钥）——"
             "主 agent 走官方直连，与百炼的 OPENAI_API_KEY 是两把钥匙")
-    return create_deep_agent(
+    return create_agent(
         model=get_llm_client(lm_config.main_agent_model,
                              base_url=lm_config.main_agent_base_url,
                              api_key=lm_config.main_agent_api_key,
                              retry_transient=True),   # 图内调用没有节点级 retry，见 lm_utils
         system_prompt=main_agent_system_prompt(),
-        # 会话内表单（2026-11-07）：主 agent 自己下发表单，不经过子 agent
         tools=MAIN_AGENT_TOOLS,
-        # 只保留两个真正需要隔离上下文的域：产品手册检索与订单/写操作。
-        subagents=[RAG_SUBAGENT, ORDER_SUBAGENT],
     )
 
 
@@ -428,8 +425,8 @@ _SUB_OUTCOMES: ContextVar = ContextVar("sub_outcomes", default=None)
 # run_main_agent 收尾时合并去重、随 final 事件与会话存档下发（M5）。与 _SUB_OUTCOMES 同款
 _SUB_IMAGES: ContextVar = ContextVar("sub_images", default=None)
 
-# 联网开关（ContextVar）：/query 的 `enable_web_search` 随本轮透传给 RAG 子图。
-# **必须走 ContextVar**：子图在 task 工具里被调起，参数不在调用栈上
+# 联网开关（ContextVar）：/query 的 `enable_web_search` 随本轮透传给 RAG 工具。
+# **必须走 ContextVar**：RAG 工具在模型工具循环里被调起，参数不在调用栈上
 # （M4-T3 迁移时这个开关曾静默断线 —— 前端在传、接口在收、没人读，M5 修复）
 _ENABLE_WEB_SEARCH: ContextVar = ContextVar("enable_web_search", default=True)
 
@@ -438,8 +435,8 @@ _ENABLE_WEB_SEARCH: ContextVar = ContextVar("enable_web_search", default=True)
 _USER_QUESTION: ContextVar = ContextVar("user_question", default="")
 
 # 上一轮的真实产品主体（ContextVar）：主 agent 从 chat_message 历史里用
-# product_resolver 解析，**不采信 task 描述里的自然语言推断**。子图用它补续问主体，
-# 纯中文产品名也能覆盖（task 描述的型号正则覆盖不到）。
+# product_resolver 解析，**不采信工具 query 里的自然语言推断**。RAG 工具用它补续问主体，
+# 纯中文产品名也能覆盖（工具 query 的型号正则覆盖不到）。
 _HISTORY_PRODUCT: ContextVar = ContextVar("history_product", default=None)
 
 # 同一问题的首次回答（ContextVar）：重复提问时透传给子图做一致性参考。
@@ -686,7 +683,7 @@ def _build_messages(session_id: str, user_id: str, message: str) -> list:
 
 def _find_history_product(messages: list) -> dict:
     """
-    从真实会话历史里找最近一个能确认的产品主体（不读 task 描述）。
+    从真实会话历史里找最近一个能确认的产品主体（不读工具 query 里的自然语言推断）。
 
     只看用户消息、从最近一条往前找；最后一条是当前问题，跳过。用 product_resolver
     而不是型号正则，纯中文产品名（如「万用表RS-12」）也能命中。
@@ -909,8 +906,8 @@ def run_main_agent(session_id: str, message: str, on_event=None,
 
     职责（平台挂点，对照 §7「平台上移」）：
     - **输入护栏先过**：命中直接拒答，不烧主 agent 的模型调用
-    - **整轮归因与预算**：`usage_context(trace_id=run_id, …)` 覆盖主 agent 与全部
-      subagent；wall-clock 到点由 `_consume_stream` 中断；`on_usage` 透传累计用量
+    - **整轮归因与预算**：`usage_context(trace_id=run_id, …)` 覆盖主 agent 与全部工具调用
+      （含 RAG 工具）；wall-clock 到点由 `_consume_stream` 中断；`on_usage` 透传累计用量
     - **暂停**：`set_active_run` 登记本轮，`_consume_stream` 每步查停止标记 ——
       与旧检索图同一套 `active/stop` 机制（只认 run_id，见 task_utils）
     - **会话状态 = `chat_message`**：读 `get_recent_messages` 组装上下文、

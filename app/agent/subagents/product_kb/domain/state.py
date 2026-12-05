@@ -21,8 +21,8 @@ class QueryGraphState(TypedDict):
     # 生成时作为一致性参考：证据一致就沿用口径，冲突时以本次证据为准并说明，
     # 不允许为了「保持一致」而忽略证据。锚点只写一次，不随轮次滚动，避免漂移。
     prior_answer: str
-    # 消息形式的输入/输出键位 —— deepagents 的 CompiledSubAgent 以消息列表派发任务，
-    # 要求子图 state 里有这个键。本图只把消息当「入口/出口的载体」，内部流转仍走下面的自定义字段
+    # 消息形式的输入/输出键位 —— `search_product_kb` 工具以消息列表调用本图；
+    # 本图只把消息当「入口/出口的载体」，内部流转仍走下面的自定义字段
     messages: list
 
     # 检索过程中的中间数据
@@ -154,12 +154,12 @@ def _message_text(m) -> tuple:
 
 def from_messages(messages: list, session_id: str = "", **overrides) -> QueryGraphState:
     """
-    从消息列表构造图输入 —— 给 deepagents 的 CompiledSubAgent 用（M1 入口适配）。
+    从消息列表构造图输入 —— 给 `search_product_kb` 工具用（入口适配）。
 
-    主 agent 通过 `task` 工具以消息形式派发任务；本图不消费完整消息历史，
+    主 agent 直接把用户原话作为一条 HumanMessage 传入；本图不消费完整消息历史，
     只取**最后一条用户消息**的文本作为 `original_query` ——
     多轮上下文由主 agent 在任务描述里带全（RAG 侧保持无状态，见 evolution-plan §3）。
-    M1 先支持 dict 与 LangChain 消息对象两种读取，最终形状待 M2 实测后收紧。
+    支持 dict 与 LangChain 消息对象两种读取。
     """
     text = ""
     for m in reversed(messages or []):

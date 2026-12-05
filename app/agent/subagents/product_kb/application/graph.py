@@ -160,12 +160,10 @@ _subagent_app = None
 
 def get_subagent_app():
     """
-    取「作为 subagent 用」的编译版本：**不接 checkpointer**。
+    取供 `search_product_kb` 工具调用的编译版本：**不接 checkpointer**。
 
-    为什么单独一个版本：deepagents 的 `task` 工具调用子图时会带上主 agent 的
-    config（含它的 thread_id），这里若仍接 saver，两张图的检查点会写进同一个
-    thread 串味。而查询图无状态化（2026-10-11）后本就不需要「恢复」，
-    不接 saver 没有损失。
+    函数名保留历史叫法，避免动图资产。主 agent 不接 saver，检索图也不需要跨轮恢复；
+    不接 saver 没有损失（查询图 2026-10-11 已无状态化）。
     """
     global _subagent_app
     if _subagent_app is None:

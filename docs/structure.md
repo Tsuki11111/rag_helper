@@ -23,21 +23,20 @@ app/
     tools/                  # 仅主 agent 直接挂载的共享工具（report / tone_faq）
     subagents/
       product_kb/           # 产品知识库 RAG 图（图型特例）
-        agent.py            # CompiledSubAgent 组合根
         application/        # graph / product_resolver / nodes
         domain/             # state / outcome
-      product_guide/        # 商品导购
-        agent.py  api/tools.py
+      product_guide/        # 商品导购工具组
+        api/tools.py        # 主 agent 直连工具
         application/        # ProductGuideService / SemanticSearchService / Formatter
         domain/             # models / ports
         infrastructure/     # catalog / embedding / card / profile
-      order_service/        # 订单售后
-        agent.py  api/{query,actions,tools}.py   # 仅工具签名适配
+      order_service/        # 订单售后工具组
+        api/{query,actions,tools}.py   # 仅工具签名适配
         application/        # order_query_service / order_action_service / graphs / nodes
         domain/             # state / rules / ports
         infrastructure/     # 预留（共享客户端已上移 app/clients）
-      policy_agent/         # 平台政策
-        agent.py  api/tools.py
+      policy_agent/         # 平台政策工具
+        api/tools.py
         application/        # PolicyService（只依赖端口）
         domain/             # ports
   clients/                  # 外部依赖适配（只做 IO，不依赖业务）
@@ -73,12 +72,12 @@ entrypoints → agent / importing / eval → clients / conf / lm / core / utils
 
 ## 3. 分层约定
 
-- **声明式 subagent / 工具域**（order-service / product-guide / policy-agent）：
-  `agent.py` 组合根 → `api/*` 只做模型工具适配 → `application/*` 业务服务 →
+- **工具域**（order-service / product-guide / policy-agent）：
+  `api/*` 只做模型工具适配 → `application/*` 业务服务 →
   `domain/*` DTO/state/Protocol 端口 → `infrastructure/*` 具体外部实现。
-  2026-12-05 起只有 `order-service` 仍注册为 subagent；`product-guide` / `policy-agent`
-  只作为主 agent 直连工具域，目录分层不变。
-- **图型 subagent**（product-kb）：`application/graph|nodes` 是 LangGraph 直接调用的函数，
+  2026-12-05 D45 起不再有声明式 subagent 包装（`agent.py` 已删除），
+  工具由主 agent 直接挂载。
+- **图型域**（product-kb）：`application/graph|nodes` 是 LangGraph 直接调用的函数，
   `domain/state|outcome` 是状态与结局；不强行搬 Java 的 getter/setter/Factory。
 - `api/tools.py` 只做参数收敛、默认值、错误转文案；业务规则不得写在这里。
 - `application` 只依赖 `domain` 端口；具体实现由 `agent.py`/`api` 组合根注入。
@@ -113,8 +112,8 @@ entrypoints → agent / importing / eval → clients / conf / lm / core / utils
 ## 7. 已完成的治理（2026-11-22）
 
 - 所有提示词在 `prompts/`，代码通过 `load_prompt` 读取。
-- 四个域（两个 subagent + 两个直连工具域）统一 `agent/api/application/domain/infrastructure` 骨架；配置在 `app/conf`。
-- `its_mygo_client` / `policy_repository` 已上移到 `app/clients`，切断子智能体互相 import。
+- 四个域（主 Agent 工具 / 工具组）统一 `agent/api/application/domain/infrastructure` 骨架；配置在 `app/conf`。
+- `its_mygo_client` / `policy_repository` 已上移到 `app/clients`，切断工具域互相 import。
 - product-guide 的 `get_user_profile` 已移入 `product_guide/infrastructure`。
 - order-service 的查询/动作业务已移入 `application`，`api` 只保留工具适配。
 - policy-agent 的 `PolicyService` 只依赖 `domain/ports.PolicyRepositoryPort`。

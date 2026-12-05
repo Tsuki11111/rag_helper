@@ -37,19 +37,18 @@ requirements 为准；本文与 implementation 冲突时以实现侧（implement
 导入图（LangGraph，8 节点）：PDF/MD → 解析 → 读图 → 切分 → 产品主体识别 → 向量化（dense + sparse）→ 入 Milvus（+可选 Neo4j）
 
 询问入口（HTTP/SSE + gRPC，同源）
-  └─ 主 agent（deepagents，唯一对用户说话的「嘴」）
-       ├─ 直连工具：商品导购（4 工具）/ 平台政策（1 工具）/ 表单 / 消费报告 / 话术
-       ├─ subagent product-kb    ← 检索图（LangGraph，五路召回 / RRF / 重排 / 有界循环）
-       └─ subagent order-service ← 订单 / 物流 / 地址 / 下单·退款·催办草稿
+  └─ 主 agent（`create_agent`，唯一对用户说话的「嘴」）
+       ├─ search_product_kb  ← 检索图（LangGraph，五路召回 / RRF / 重排 / 有界循环）
+       ├─ 导购 4 工具 / 平台政策 1 工具
+       ├─ 订单工具组（查询 / 地址 / 下单·退款·催办草稿）
+       └─ 表单 / 消费报告 / 话术
 ```
 
-- **主 agent 是唯一「嘴」**：用户可见的问题与澄清都由主 agent 出口；subagent 只干活、只回结果。
+- **主 agent 是唯一「嘴」**：用户可见的问题与澄清都由主 agent 出口；所有工具（检索图、导购、政策、订单、表单）只回结果，不直接面向用户。
   这是「RAG 无状态化」的根据，也是防「两张嘴打架」的红线（D3）。
 - **检索图是固定 DAG**，唯一有循环的地方是 `node_rerank` 之后的有界自纠正（见 §5、D8）。
-- **两种 subagent 形态并存，但只保留两个 subagent**：检索图用 `CompiledSubAgent`（已编译的图），
-  订单域用 deepagents 的声明式 `SubAgent`（tools + system_prompt）。商品导购（4 个工具）与
-  平台政策（1 个工具）上下文强依赖本轮对话、工具少，2026-12-05 起拍平为主 agent 直连工具
-  （D44）；避免为几次工具调用多套一层 subagent 和一次串行 LLM。
+- **单一主 agent + 工具**：product-kb 包成 `search_product_kb` 工具（内部跑编译好的检索图，不接 checkpointer）；
+  order-service 先用工具组（`ORDER_TOOLS`），导购 / 政策直连；不再注册 subagent，也不再有 `task` 中间层（D45）。
 
 ### 1.2 三条边界与部署形态
 
@@ -70,7 +69,7 @@ requirements 为准；本文与 implementation 冲突时以实现侧（implement
 
 | 层 | 选型 | 为什么选它 | 被否掉的方案 / 代价 |
 |---|---|---|---|
-| 编排 | 主 agent：**deepagents**（LangGraph 之上）；检索图：**LangGraph** | subagent 机制是「同步调用、上下文隔离、只回最终结果」，与「RAG 作为能力被编排」天然吻合；与现有 langchain/langgraph 栈同源，检索图/检查点/记账/护栏全部复用 | 不用「RAG 当工具」的旧论证：deepagents 的 subagent 本质就是工具形态的 agent 图，仍只有一份对话状态 |
+| 编排 | 主 agent：**LangChain `create_agent`**（LangGraph 编译图，model↔tools 循环）；检索图：**LangGraph** | `create_agent` 已提供工具循环与流式，业务层保留 deadline / stop / usage / 表单 / 票据；不需要 subagent 中间层。检索图作为 `search_product_kb` 工具复用，资产不变 | 不再依赖 deepagents；order-service 先做工具组，隔离价值由 eval 决定是否升级为 LangGraph 子图（D45） |
 | 主 agent 大模型 | **DeepSeek 官方 API**（`deepseek-flash`，直连） | tool calling 实测 7/7 全派发；qwen-plus 同提示词下 4/6 会跳过检索 | qwen-max 被否决（成本/用户口径）；代价是多一套供应商与密钥 |
 | 检索链路大模型 | 通义千问（OpenAI 兼容端点，`langchain-openai`） | 与嵌入/重排同供应商，链路短；OpenAI 兼容免自建适配 | 需注意 `stream_usage` 不显式打开会静默漏记 token |
 | 嵌入 | DashScope `qwen3.7-text-embedding`（1536 维，dense + sparse） | 稠密负责语义、稀疏负责型号/故障码/参数名等词面命中；一个模型同时产出两种向量 | 代价是原生端点与稀疏索引；仍保留 dense 回退，不让 sparse 成为单点；切片层另加低权重应用层 BM25 补章节词 |
@@ -117,16 +116,16 @@ Java ──gRPC Converse(message, session_id)──> agent 服务
   2. 输入护栏：不合规直接拒（不烧模型调用）
   3. usage_context：trace_id = run_id，整轮墙钟预算开始计时
   4. 读会话历史（chat_message，按 user_id 过滤）→ 组装主 agent 入参
-  5. 主 agent（deepagents）model↔tools 循环：
-       ├─ 决策派发哪个 subagent
-       ├─ subagent 干活（检索图 / 商品目录 / 订单工具），上下文隔离、只回结果
+  5. 主 agent（`create_agent`）model↔tools 循环：
+       ├─ 直接选择工具：search_product_kb / 导购 / 政策 / 订单 / 表单 / 报告
+       ├─ search_product_kb 在进程内跑检索图（无 checkpointer），只回紧凑答案
        └─ 工具经「票据」回调 Java 内部 HTTP 接口
   6. 事件流：SessionStart → Trace* → Delta* → Usage* → Final（含配图 / 商品卡）
   7. 收尾：写 chat_message、写 query_runs、汇总本轮成本
 ```
 
 **「业务函数同源」**：HTTP `/query` 与 gRPC `Converse` 复用同一个 `run_main_agent`——
-新能力只加 subagent，不自建 API/服务/端口。
+新能力只加工具，不自建 API/服务/端口。
 
 ### 3.3 模块划分与职责
 
@@ -237,13 +236,13 @@ agent 工具 prepare（只生成草稿，不执行） → Java 落 agent_actions
 
 ---
 
-## 6. 决策记录（D1–D44）
+## 6. 决策记录（D1–D45）
 
 > 原 `docs/decisions-evolution.md` 已并入本节。现状备注截至 2026-11-05。
 
 | # | 决策 | 理由 | 现状 |
 |---|---|---|---|
-| D1 | 目标形态：deepagents 主 agent + RAG 降为 subagent | subagent 机制（同步、上下文隔离、只回结果）与「RAG 作为能力被编排」吻合；与现有 langchain/langgraph 栈同源，资产全复用 | 已落地（M0–M13） |
+| D1 | 目标形态：deepagents 主 agent + RAG 降为 subagent | subagent 机制（同步、上下文隔离、只回结果）与「RAG 作为能力被编排」吻合；与现有 langchain/langgraph 栈同源，资产全复用 | 已落地（M0–M13）；2026-12-05 由 D45 取代（`create_agent` + 工具化） |
 | D2 | 一个月窗口验收 = C 档（gRPC 服务化 + RAG 闭环 + 只读订单 mock） | proto 冻结后 Java 侧才能并行；真联调节奏不在自己手里 | 已超额完成：2026-10-25 完成联合部署与真实联调 |
 | D3 | RAG 无状态化：中断收归上层、历史归主 agent | 子 agent 中途提问会与主 agent「两张嘴打架」；「永远只有一份对话状态」是旧红线在新框架的落地 | 已落地；查询侧 HITL 退役，导入侧检查点保留 |
 | D4 | 删除 `java-integration.md`，资产搬入路线文档 | 避免两份路线文档并行演化、各自称权威 | 本文即该资产的最终归并位置 |
@@ -286,9 +285,10 @@ agent 工具 prepare（只生成草稿，不执行） → Java 落 agent_actions
 | D41 | **测试双入口：pytest 负责可收集的单元/回归/集成，`app.core.regression` 继续承接历史 `_check_*` 与项目级接线；Mongo 客户端改为懒加载** | 原生 `tests/` 只有 `_check_*`、pytest 收集 0 条；生产模块 100+ 个自测函数让文件臃肿，import 阶段还预连 Mongo，CI 无服务时被超时拖慢。做法是先把 pytest 接进依赖/CI，按 unit/regression/integration 分层；已迁移的检查从生产与 CASES 删除；真实依赖用 fixture 探测，缺服务 SKIP；Mongo 历史/去重客户端懒加载，服务启动显式预热 | 2026-11-22 落地；pytest 52 条、regression 122 条；`tests/integration/test_real_dependencies.py` 覆盖 Mongo 会话归属/Redis 任务状态/Milvus 临时集合 upsert+delete；CI 双跑；剩余 `_check_*` 随触达迁移 |
 | D42 | **继续把大体量内联自测迁到 pytest：优先 main_agent / node_answer_output / task_utils / 大客户端，迁移后从 regression 注销；剩余小型检查随触达迁移** | `_check_*` 贴着代码在项目早期是优点，但单文件堆到数百行后已经影响可读性；pytest 基建已就绪，继续保留两套重复跑没有意义。迁移只搬测试、不改业务；Mongo/Milvus 依赖用 fixture 探测，缺服务 SKIP。剩余 51 个检查分散在 30+ 个小模块，迁移收益递减，不再集中突击 | 2026-11-22 落地；main_agent 2114→1037、node_answer_output 1355→822、task_utils 980→576、order actions 630→75；pytest 125 条、regression 49 条；空 infrastructure 目录已删 |
 | D43 | **失败与缓存的语义分层：依赖不可用 ≠ 知识库无内容；缓存键带知识库版本；表单用 Redis 原子认领；降级结果不回写缓存** | 评审发现四类「静默错误」：Milvus 不可用被记成 no_match、导入后旧缓存继续命中、并发表单双提交、重排抖动被缓存 10 分钟。共同根因是**把不同失败折叠成同一个返回值**。做法是让失败形态显式化：resolver 增加 `unavailable` 状态并在 outcome 记 `error`；检索缓存键加入 `rag:kb:cache-version`（导入/撤回自增）与联网开关，空/降级结果不入缓存；表单用 Redis `SET NX` 认领、工具失败释放；语义索引把网络 IO 移出锁并做单飞 + 失败负缓存。跨仓安全项（MinIO 预签名、票据绑定）不在本次范围 | 2026-11-23 落地；新增 10 组 pytest；全量单测/回归通过 |
-| D44 | **主 agent 拓扑收敛为「1 主 + 2 子 + 2 直连工具域」**：`product-guide`（get_user_profile / search_products / semantic_search_products / list_categories）与 `policy-agent`（search_platform_policy）从 subagent 拍平为主 agent 直连工具；subagent 只保留 product-kb（检索图）与 order-service（订单 / 写操作） | 导购与政策各自只有 1~4 个工具，且强依赖本轮对话上下文；独立 subagent 会多一次串行 LLM 调用和 task 描述转述，延迟与信息损耗都不划算。product-kb 是编译好的重图，订单域有写操作与票据边界，二者继续用 subagent 做上下文/安全隔离。工具直连后仍走同一 trace 映射与商品卡 ContextVar，不改变 Java 契约 | 2026-12-05 落地；`MAIN_AGENT_TOOLS` 直接包含 `PRODUCT_GUIDE_TOOLS` + `search_platform_policy`；`subagents=[RAG_SUBAGENT, ORDER_SUBAGENT]`；回归 `_check_guide_tools_wired` / `_check_subagent_registry_1_plus_2` / `_check_policy_tool_wired`；全量 170 通过 / 22 跳过 |
+| D44 | **主 agent 拓扑收敛为「1 主 + 2 子 + 2 直连工具域」**：`product-guide`（get_user_profile / search_products / semantic_search_products / list_categories）与 `policy-agent`（search_platform_policy）从 subagent 拍平为主 agent 直连工具；subagent 只保留 product-kb（检索图）与 order-service（订单 / 写操作） | 导购与政策各自只有 1~4 个工具，且强依赖本轮对话上下文；独立 subagent 会多一次串行 LLM 调用和 task 描述转述，延迟与信息损耗都不划算。product-kb 是编译好的重图，订单域有写操作与票据边界，二者继续用 subagent 做上下文/安全隔离。工具直连后仍走同一 trace 映射与商品卡 ContextVar，不改变 Java 契约 | 2026-12-05 落地；`MAIN_AGENT_TOOLS` 直接包含 `PRODUCT_GUIDE_TOOLS` + `search_platform_policy`；`subagents=[RAG_SUBAGENT, ORDER_SUBAGENT]`；回归 `_check_guide_tools_wired` / `_check_subagent_registry_1_plus_2` / `_check_policy_tool_wired`；全量 170 通过 / 22 跳过；2026-12-05 D45 进一步去掉 subagent |
+| D45 | **主循环去 deepagents，改 LangChain `create_agent`；product-kb 包成 `search_product_kb` 工具，order-service 先做工具组** | deepagents 只剩 `task` 一层间接：product-kb 是编译好的图、order-service 是 9 个工具，二者都可以直接以工具形态挂到主 agent；去掉一层串行 LLM / task 转述，事件映射也更简单。`create_agent` 已提供 model↔tools 循环与流式，deadline / stop / usage / 表单 / 票据仍在业务层，不需要自写 StateGraph。order-service 的隔离价值用 eval 验证，保留升级为 LangGraph 子图的路径 | 2026-12-05 落地；`MAIN_AGENT_TOOLS` = search_product_kb + 导购 4 + 政策 1 + ORDER_TOOLS 9 + 表单 2 + 消费报告 + 话术；`create_agent` 不接 checkpointer；`stream(subgraphs=True)` 保持 3 元 chunk，移除 task / subagent 分支；删除 `deepagents` 依赖与四个 subagent 包装；A/B（TTFT / p50/p95 / tokens / 工具选择准确率）待联合环境 |
 
-**三条业务红线**（做任何业务 subagent 时都成立）：
+**三条业务红线**（做任何业务工具 / 子图时都成立）：
 1. LLM / RAG **永远不直接写业务库**——只能「提议动作」，由 Java 校验并执行；
 2. **风控决策不用 LLM**——模型出信号、规则引擎判定，否则资损无法解释、无法复现；
 3. **高危动作必须人工审批 + 全程审计**——客服场景从加分项变刚需。

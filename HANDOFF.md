@@ -67,10 +67,10 @@
   与联网开关、空/降级结果不入缓存；表单一性用 Redis 原子认领、失败可重试；嵌入 429/5xx
   真重试；语义索引单飞 + 负缓存；终稿接地带多轮用户原话；下单数量 1–99；HTTP 非流式/历史
   补 `products`/`forms`（§3.124，requirements 2.41 / architecture D43）。
-- **主 agent 拓扑收敛（2026-12-05）**：`product-guide`（4 个导购工具）与 `policy-agent`
-  （`search_platform_policy`）拍平为主 agent 直连工具；subagent 只保留 `product-kb`
-  （检索图）与 `order-service`（订单/写操作隔离），少一次串行 LLM 与 task 转述
-  （§3.141，architecture D44）。
+- **主 agent 全工具化（2026-12-05）**：去掉 deepagents，主循环改 LangChain `create_agent`；
+  `product-kb` 包成 `search_product_kb`，`order-service` 改为 `ORDER_TOOLS` 工具组，
+  导购 / 政策 / 表单 / 报告 / 话术全部直连；不再有 subagent 与 `task` 中间层
+  （§3.142，architecture D45）。
 
 **下一步**：新业务能力 / 月末演示场景；评估按
 [docs/evaluation-plan.md](docs/evaluation-plan.md) 推进，需求与里程碑见
@@ -5299,6 +5299,44 @@ policy-agent）。导购只有 4 个工具、政策只有 1 个工具，而且�
 `build_main_agent()` 冒烟通过，主 agent 工具为 9 个（表单 2 + 消费报告 + 话术 + 导购 4 +
 政策 1），subagent 为 product-kb / order-service。真实模型对话与商品卡/政策应答未在本机
 起全套服务复测（需 ItsMyGo + Milvus + Java 回调），留待联合启动验证。
+
+### 3.142 去 deepagents：create_agent + 全工具化（2026-12-05）
+
+**背景**：D44 把导购/政策拍平后，只剩 product-kb 与 order-service 两个 subagent；
+product-kb 是编译好的图、order-service 是 9 个工具，都可以直接作为工具挂到主 agent。
+deepagents 的 `task` 中间层只剩一次串行 LLM 和转述，事件映射还要处理子图层。
+
+**改动**：
+- `app/agent/runtime/main_agent.py`：`create_deep_agent` → `langchain.agents.create_agent`；
+  新增 `search_product_kb(query)` 包装 `_rag_task`（入 `HumanMessage`，出紧凑答案；
+  图片仍走 `_SUB_IMAGES`，结局仍进 `_SUB_OUTCOMES`）；`MAIN_AGENT_TOOLS` 加入
+  `*ORDER_TOOLS` 与 `search_product_kb`；不再传 `subagents`，不接 checkpointer。
+- `app/agent/runtime/stream_consumer.py`：去掉 `task` / subagent 分支；仍用
+  `subgraphs=True` 的 3 元 chunk，namespace 非空一律跳过；
+  `stream(..., config={"recursion_limit": 9999})`。
+- 删除四个 deepagents 包装：`product_kb/agent.py`、`order_service/agent.py`、
+  `policy_agent/agent.py`、`product_guide/agent.py`；`__init__.py` 改为只导出工具；
+  `trace_labels` 增加「检索产品资料」。
+- `prompts/main_agent.prompt`：`task` / `product-kb` / `order-service` 全部改为直连工具
+  （`search_product_kb`、`query_orders`、`prepare_*`、`list_addresses`）。
+- `pyproject.toml` 删除 `deepagents`；`uv lock` / `uv sync` 移除 deepagents 及其 17 个
+  传递依赖（anthropic / google-genai / pymupdf 等，项目无直接 import）。
+- 测试：`_check_fact_ledger` / `_check_trace_events` / `_check_history_trace` 改为
+  `search_product_kb` 主层工具；新增 `_check_search_product_kb_wrapper`、
+  `_check_main_agent_tools_and_builder`、`tests/unit/test_main_agent_loop.py`
+  （假模型跑 `create_agent` 工具循环 + `_consume_stream`）。
+
+**验证**：`uv sync --frozen` 后 `.venv/Scripts/python.exe -m pytest -q` → **171 passed / 22 skipped**；
+`build_main_agent()` 冒烟通过（19 个工具、`CompiledStateGraph`）；
+`test_main_agent_loop.py` 用假模型验证工具真被调用、事件 / 台账 / 最终消息正确。
+
+**未完成 / 风险**：
+- 未在 ItsMyGo + Milvus + Java 回调的联合环境跑真实模型对话；A/B（TTFT / p50/p95 /
+  tokens / 工具选择准确率）待有真实链路时补。
+- 19 个工具的选择准确率、没有 deepagents 默认摘要 / 工具调用修复中间件，是这次迁移的
+  两个主要风险；order-service 的隔离价值若 eval 证明有价值，再升级成 LangGraph 子图 +
+  `task` 工具（D45 保留路径）。
+- 工作区原有未提交改动不纳入本次提交。
 
 ## 4. 已知陷阱（踩过的坑，务必注意）
 

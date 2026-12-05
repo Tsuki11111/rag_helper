@@ -19,7 +19,7 @@
 > 两个仓共用的开发基础设施（ItsMyGo `dev-infra/`）里，`neo4j` 也在 `kg` profile 下默认不启动。
 
 **买小购**是一次买够平台的客服智能体：产品使用文档（说明书、用户手册）的导入与问答系统，
-LangGraph 多路检索 RAG + deepagents 主 agent 编排，检索图降为 subagent，
+LangGraph 多路检索 RAG + LangChain `create_agent` 主 agent 编排，检索图包成 `search_product_kb` 工具，
 经 gRPC 接入一次买够平台（Java 侧 ItsMyGo）。
 
 仓库与包名仍为 `rag_helper` / `rag-helper`，不随产品名变更。
@@ -32,7 +32,7 @@ LangGraph 多路检索 RAG + deepagents 主 agent 编排，检索图降为 subag
 
 | 层 | 选型 |
 |---|---|
-| 编排 | 主 agent：**deepagents**（LangGraph 之上）；检索图：LangGraph |
+| 编排 | 主 agent：**LangChain `create_agent`**（底层 LangGraph）；检索图：LangGraph |
 | 大模型 | 主 agent：**DeepSeek 官方 API**（`deepseek-flash`，直连）；检索链路：通义千问（OpenAI 兼容接口，`langchain-openai`） |
 | 嵌入 | DashScope `qwen3.7-text-embedding`（1536 维，dense + sparse） |
 | 重排 | DashScope `qwen3.7-text-rerank`（原生端点，非 OpenAI 兼容） |
@@ -52,7 +52,7 @@ LangGraph 多路检索 RAG + deepagents 主 agent 编排，检索图降为 subag
 
 ### 1. 一张图看整体
 
-系统由「两条 LangGraph 图 + 一层 deepagents 主 Agent + 一组受票据保护的 Java 工具」组成。浏览器始终只跟 ItsMyGo 说话，Agent 只在内网、只接受平台调用。
+系统由「两条 LangGraph 图 + 一层 `create_agent` 主 Agent + 一组受票据保护的 Java 工具」组成。浏览器始终只跟 ItsMyGo 说话，Agent 只在内网、只接受平台调用。
 
 ```
 浏览器 / 管理端
@@ -63,17 +63,17 @@ ItsMyGo Java 单体（端口 8088）
       │  HTTP 8001：导入 / 知识缺口；8002：评测 / 会话调试（由 Java 代理）
       ▼
 买小购 Agent 服务（单实例）
-      ├─ 主 Agent（deepagents，唯一对用户说话的「嘴」）
-      │    ├─ 直连工具                   导购 / 政策 / 表单 / 消费报告 / 话术
-      │    ├─ subagent product-kb       产品手册检索（跑检索图）
-      │    └─ subagent order-service    订单 / 物流 / 地址 / 下单退款催办草稿
+      ├─ 主 Agent（create_agent，唯一对用户说话的「嘴」）
+      │    ├─ search_product_kb         产品手册检索（跑检索图）
+      │    ├─ 导购 4 / 政策 1 / 订单 9   直连工具组
+      │    └─ 表单 2 / 消费报告 / 话术
       ├─ 导入图（管理端触发：PDF/MD → 切分 → 向量化 → Milvus）
       └─ 工具回调 ──HTTP + X-Agent-Ticket──> ItsMyGo /internal/agent/**
 ```
 
 **全流程图**（点击图片查看原图）：
 
-[![买小购全流程图：浏览器 → Java 单体 → 主 Agent → 工具 / subagent / 业务回调 → 回复与运营](docs/images/agent-flow.png)](docs/images/agent-flow.png)
+[![买小购全流程图：浏览器 → Java 单体 → 主 Agent → 工具组 / 检索图 / 业务回调 → 回复与运营](docs/images/agent-flow.png)](docs/images/agent-flow.png)
 
 > 主链路之外，图中还画了输入护栏拒答、写操作「只 prepare + Java 确认执行」回路、
 > 停止生成，以及知识缺口数据飞轮；矢量版见 [docs/images/agent-flow.svg](docs/images/agent-flow.svg)。
@@ -127,12 +127,12 @@ PDF/MD
 | 答案生成 | 只引用命中片段，带配图；知识库没有就直说「没查到」并记知识缺口；确需补充时只给**明确标注的通用建议**（固定开头、1–2 句，不写型号能力/参数） |
 | 终稿接地 | 主 agent 转述后核对事实台账：价格/订单号/型号确定性核对 + `deepseek-flash` 校验/一次修复；fail-open，默认开 |
 
-### 4. 主 Agent 与 Subagent
+### 4. 主 Agent 与工具
 
-- 主 Agent 用 **deepagents**（LangGraph 之上）实现，是唯一对用户说话的出口；subagent 只执行任务、只回最终结果，不直接面向用户。
-- **只保留两个 subagent**（2026-12-05）：`product-kb` 用 `CompiledSubAgent` 把现成的 LangGraph 检索图挂进来；`order-service` 用声明式 `SubAgent`（`name / description / system_prompt / tools`）。`product-guide`（4 个导购工具）与 `policy-agent`（`search_platform_policy`）工具少、上下文强依赖本轮对话，已拍平为主 Agent 直连工具，少一次串行 LLM 和 `task` 转述。
-- `task` 默认 **isolated**：子 Agent 只收到任务说明，RAG chunk、商品列表、工具历史不回灌主对话；主 Agent 只拿结论，控制长会话 token 与干扰。
-- 主 Agent 自己的工具循环、子 Agent 生命周期、消息回传由 deepagents 处理；输入护栏、表单、票据、usage 记账、Mongo 历史、SSE 映射仍在业务层。
+- 主 Agent 用 **LangChain `create_agent`**（底层编译成 LangGraph）实现，是唯一对用户说话的出口；所有能力都是工具，**不再有 subagent**。
+- `search_product_kb` 包住编译好的检索图（`get_subagent_app()`，不接 checkpointer），返回紧凑答案；配图经结构化侧通道进入 final 与历史存档。
+- 导购 4 个、政策 1 个、订单 9 个、表单 2 个、消费报告、话术直接挂 `MAIN_AGENT_TOOLS`；订单工具只 prepare，Java 确认执行。
+- 主 Agent 不接 checkpointer，跨轮靠 Mongo 最近 10 条历史；deadline、停止、usage、票据仍在业务层。
 
 ### 5. 一轮 `Converse` 的生命周期
 
@@ -146,7 +146,7 @@ Java ──gRPC Converse(message, session_id)──> Agent
      命中直接拒答，不烧模型调用
   4. usage_context：trace_id = run_id，整轮墙钟/ token 预算开始计时
   5. 读最近 10 条 chat_message（按 user_id 过滤）→ 组装主 Agent 入参
-  6. deepagents 循环：主 Agent 决策 → 派发 subagent / 调工具
+  6. `create_agent` 循环：主 Agent 决策 → 调工具（search_product_kb / 导购 / 政策 / 订单 / 表单）
      - 工具经 X-Agent-Ticket 回调 Java /internal/agent/**
      - 查询类可有限重试；执行类只 prepare、不重试
   7. 事件流：SessionStart → Trace* → Delta* → Usage* → Final
@@ -193,18 +193,17 @@ Java ──gRPC Converse(message, session_id)──> Agent
 
 单实例（SSE 队列与任务状态在进程内，暂不能多 worker）；主 Agent 一轮没有 durable execution；没有 per-tenant 配额、限流、Prometheus/OTel/Jaeger；检查点只覆盖 LangGraph 图；Neo4j、检索循环都可配置关闭。完整限制见 [docs/architecture.md §7](docs/architecture.md#7-已知限制与技术债)。
 
-## Why deepagents?
+## Why `create_agent`?
 
-选它不是为了“多智能体”这个概念，而是因为本项目正好是“一个对用户说话的主 agent + 两个需要隔离上下文的领域专家”的形状，deepagents 把这类编排的成本压得很低（当前 `deepagents 0.7.23`）：
+主循环用 LangChain 1.x 的 `create_agent`（底层编译成 LangGraph），不再引入 deepagents：
 
-- **子 agent 注册表统一异构能力**：`CompiledSubAgent` 把现成的 LangGraph RAG 图直接挂成 `product-kb`；声明式 `SubAgent` 接入 `order-service`。主 agent 只通过 `task` 选择子 agent，不写“问说明书走哪条、问订单走哪条”的领域路由；导购 / 政策工具直接挂在主 agent 上（`MAIN_AGENT_TOOLS`），不再为 4 个工具多套一层。见 [main_agent.py:302-369](app/agent/runtime/main_agent.py#L302-L369)。
-- **上下文隔离**：`task` 默认 isolated，子 agent 只收到任务说明；RAG chunk、商品列表、工具调用历史不会回灌主对话，主 agent 只拿最终结论，多轮客服的 token 和干扰更可控。
-- **编排胶水少，业务控制面仍归自己**：工具循环、子 agent 生命周期、消息回传、最后回答抽取由框架处理；[build_main_agent()](app/agent/runtime/main_agent.py#L386-L405) 约 20 行接完 2 个子 agent + 5 个导购/政策直连工具，输入护栏、表单、票据、usage 记账、Mongo 历史、SSE 映射仍在业务层。
-- **自带工程化中间件**：文件工具、长会话摘要、工具调用修复、prompt caching、`general-purpose` 兜底子 agent 默认可用，减少长对话和模型异常调用的坑。
-- **LangGraph 流式兼容**：子 agent 本质仍是 LangGraph 图，`stream(subgraphs=True)` 能把子图事件冒泡到主流程；项目据此把“派发 → 子 agent 执行 → 工具调用”映射成执行过程与 SSE trace。
-- **扩展路径清晰**：后续要做并行派发、人工审批、skills / memory，框架接口已经预留，不需要更换编排层。
+- **一个对用户说话的 agent + 一组工具**：`search_product_kb` 包住现成的检索图，订单 9 个工具、导购 4 个、政策 1 个、表单/报告/话术都直接挂 `MAIN_AGENT_TOOLS`；少一层 `task` 子 agent 和一次串行 LLM。
+- **框架只负责工具循环**：`create_agent` 提供 model↔tools 循环、流式与递归上限；deadline、停止标记、usage 记账、表单、票据、Mongo 历史、SSE 映射仍在 `run_main_agent`，控制面不交出去。
+- **检索图资产原样复用**：`search_product_kb` 调 `_rag_task` → `get_subagent_app()`（不接 checkpointer），返回紧凑答案；配图经 `_SUB_IMAGES` 侧通道进入 final 与存档。
+- **order-service 先工具组**：9 个读 / prepare 工具直接挂主 agent，写操作仍只 prepare、Java 确认执行；如果 eval 证明隔离有价值，再升级成 LangGraph 子图 + `task` 工具（D45）。
+- **依赖更少**：删掉 deepagents 及其自带的文件工具 / 摘要 / 兜底子 agent；主 agent 只保留业务需要的工具，能力面更可控。
 
-边界也要说清楚：`task` 默认一次一个子 agent，**不并行**；isolated 模式依赖主 agent 把任务描述写清楚；默认文件工具和兜底子 agent 扩大了能力面，需要用提示词/配置约束；它不是 workflow 引擎，复杂 DAG、并行聚合仍要自己用 LangGraph 搭。**不是所有能力都值得 subagent**：工具少、上下文强依赖本轮对话的域（导购 / 政策）拍平后链路更短；`product-kb` 与 `order-service` 保留隔离，是因为检索图和写操作各自需要独立上下文与安全边界。
+代价与待验证：工具数从 9 增到 19，工具选择准确率和首 token 延迟需用 A/B 对比（TTFT / p50 / p95 / tokens / 工具选择准确率）；deepagents 默认的摘要 / 工具调用修复中间件不再有，长会话与异常工具调用要靠「最近 10 条历史 + 提示词约束」兜住。
 
 ## 功能介绍
 
@@ -261,7 +260,7 @@ npm run dev:joint            # 开发环境联合启动（中间件 + 两边应�
 | 文件 | 作用 |
 |---|---|
 | [docs/requirements.md](docs/requirements.md) | **需求分析** —— 产品定位、场景、功能/非功能需求、平台对接前提、验收标准、范围外、里程碑 |
-| [docs/architecture.md](docs/architecture.md) | **架构选型** —— 技术栈选型与理由、总体架构、模块划分、契约概览、关键取舍、决策记录 D1–D44 |
+| [docs/architecture.md](docs/architecture.md) | **架构选型** —— 技术栈选型与理由、总体架构、模块划分、契约概览、关键取舍、决策记录 D1–D45 |
 | [docs/structure.md](docs/structure.md) | **代码与目录结构规范** —— 目标目录、依赖方向、命名与测试规则、迁移阶段 |
 | [docs/implementation.md](docs/implementation.md) | **技术详细实现** —— 导入 / 检索 / 主 agent / 服务 / 存储 / 平台设施 / 测试评估的实现机制与代价 |
 | [HANDOFF.md](HANDOFF.md) | **状态、坑与操作的权威源** —— 具体进度、下一步、踩过的坑；**§8 是设计与操作详档** |
