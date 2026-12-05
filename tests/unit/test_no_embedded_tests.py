@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 ALLOWED_MAIN = {
     "app/agent/api/grpc_client.py",
     "app/agent/api/grpc_service.py",
-    "app/agent/runtime/main_agent.py",
+    "app/agent/main_agent.py",
     "app/clients/mongo_user_clients.py",
     "app/core/knowledge_gaps.py",
     "app/core/log_query.py",

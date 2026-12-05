@@ -13,8 +13,8 @@
 执行骨架在 `app/agent/runtime/turn.py`，检索工具在 `app/agent/tools/product_kb/tool.py`。
 
 运行（命令行闭环）：
-    .venv/Scripts/python.exe -m app.agent.runtime.main_agent "烫金机盒怎么装膜?"
-    .venv/Scripts/python.exe -m app.agent.runtime.main_agent "我买的烫金机不会用，订单 12345"
+    .venv/Scripts/python.exe -m app.agent.main_agent "烫金机盒怎么装膜?"
+    .venv/Scripts/python.exe -m app.agent.main_agent "我买的烫金机不会用，订单 12345"
 """
 import sys
 import uuid

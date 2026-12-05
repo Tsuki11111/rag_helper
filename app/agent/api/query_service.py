@@ -16,7 +16,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.middleware.cors import CORSMiddleware
 
-from app.agent.runtime.main_agent import run_main_agent
+from app.agent.main_agent import run_main_agent
 from app.agent.api.eval_service import router as eval_router
 from app.agent.common.events import build_final_event
 from app.conf.minio_config import normalize_image_url

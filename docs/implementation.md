@@ -949,7 +949,7 @@ missing/rewrite_hint —— 一律按 `sufficient` 处理。判定器是优化�
 
 ### 5.1 循环类型
 
-`build_main_agent()` 调 `langchain.agents.create_agent(...)`（[main_agent.py](../app/agent/runtime/main_agent.py)），
+`build_main_agent()` 调 `langchain.agents.create_agent(...)`（[main_agent.py](../app/agent/main_agent.py)），
 编译出：
 
 ```
@@ -1175,7 +1175,7 @@ agent.stream({"messages": messages},
 只读标记由调用方声明：`query_orders` / `search_products` / `list_categories` / `list_addresses`
 （以及预检用的 `/catalog/all`）都是 `read_only=True`；`prepare_*` 一律不传。
 
-**动作前预检**（`application/order_action_service.py`，只读、不产生草稿）：
+**动作前预检**（`app/agent/tools/order/order_action_service.py`，只读、不产生草稿）：
 
 - 下单：`GET /catalog/all`（`ORDER_CATALOG_PAGE_LIMIT`，默认 100，与 Java `listAll`
   的 clamp 上限一致）核对商品在售 / SKU 存在 / 库存足够，`GET /catalog/addresses`
@@ -1198,10 +1198,10 @@ agent.stream({"messages": messages},
 
 **下发**（`app/agent/runtime/forms.py` + 主 agent 工具）：
 
-1. 主 agent 的 `request_refund_reason_form(order_no)` 用 `build_form()` 造表单
+1. 主 agent 的 `request_refund_reason_form(order_no)`（`app/agent/tools/forms.py`）用 `build_form()` 造表单
    （`form_id=form_<uuid16>`、`meta={"orderNo": …}`、TTL 600s；**原因选项不硬编码**，
    由 Java 在 SSE 转发时用售后原因接口补全）——放进本轮 ContextVar 收集器
-   （**最多 1 张**，第二张直接丢弃并留日志）；
+   （`app/agent/context/collectors.py`；**最多 1 张**，第二张直接丢弃并留日志）；
    `request_address_edit_form(address_id)` 同架构（`meta={"addressId": …}`，6 个 text 字段）；
 2. `run_main_agent` 在本轮结束时 `merge_forms(current_forms())` → 随 `final` 事件下发
    （HTTP `forms` / gRPC `FinalEvent.forms`），并**连表单一起存档**到 `chat_message.assistant.forms`；
@@ -1210,9 +1210,11 @@ agent.stream({"messages": messages},
 **回传**（`form_result`，不经过模型）：
 
 1. HTTP `QueryRequest.form_result` / gRPC `ConverseRequest.form_result` 进入 `run_main_agent`；
-2. `dispatch_form_result(form_id, values, history)` 从**最近 50 条**历史里找这张表单，
+2. `dispatch_form_result(form_id, values, history)`（`app/agent/runtime/forms.py`）从**最近 50 条**历史里找这张表单，
    校验：存在、未过期（`created_at + expires_in_seconds`）、未被消费
-   （历史里没有 `form_result_for == form_id` 的消息）；
+   （历史里没有 `form_result_for == form_id` 的消息）；一次性认领用
+   `app/agent/memory/forms.py::claim_form`（Redis `SET NX`，TTL 与表单一致），
+   处理失败时 `release_form_claim` 释放；
 3. 按 `form_type` 直接调工具：`refund_reason` → `prepare_refund(orderNo, reason)`；
    `address_edit` → Java 内部接口 `POST /internal/agent/actions/address` 更新地址；
    表单值来自用户提交，`meta` 来自服务端（前端不接触）；
@@ -1252,11 +1254,12 @@ refund_reason（选项由 Java 售后字典补全 → 提交生成带原因草�
 
 **目标**：按 Brooks-Lint 评审建议拆掉「一个函数包办一轮对话」与重复契约，不改外部行为。
 
-- **执行入口**：`main_agent.run_main_agent` 只保留身份校验、事件出口（step 收集 + on_event）、
-  `internal_event` 路由与三路分发；`_TurnContext` 承载本轮参数，`_run_guard_branch`、
+- **执行入口**（2026-12-05 D47 后）：`app/agent/main_agent.py::run_main_agent` 只保留身份校验、
+  事件出口（step 收集 + on_event）与路由（内部事件 / 输入护栏 / 敏感主题 / 表单回传 / 问答）；
+  执行骨架在 `app/agent/runtime/turn.py`：`_TurnContext` 承载本轮参数，`_run_guard_branch`、
   `_run_form_branch`、`_run_conversation` 分别处理护栏/表单/普通问答；普通问答再拆
   `_build_messages` → `_execute_turn`（ContextVar、预算、流消费）→ `_finalize_turn`
-  （对账、存档、final、`query_runs`）。
+  （对账、存档、final、`query_runs`）；内部事件在 `runtime/internal_events.py`。
 - **流式增量**：`app/agent/runtime/stream_buffer.py::DeltaBuffer` 按消息 id 缓冲，工具轮次整条丢弃，
   流结束只返回最终回答片段；`stream_consumer.consume_stream` 不再维护 5 个散落标志。
 - **终态事件**：`app/agent/common/events.py::build_final_event` 统一 `text/images/products/forms/web_only`，
@@ -2024,9 +2027,10 @@ eval/cases.yaml
 
 **关键实现**：
 
-- `app/agent/runtime/main_agent.py`：`_CAPTURE_EVIDENCE` ContextVar 控制是否采集证据正文；
-  `_aggregate_sub_evidence` 把多次派发的 chunk_id 去重、local/web 合计，写入
-  `query_runs.topk_*`；返回值额外带 `sub_outcomes` 供评测使用。
+- `app/agent/context/turn.py`：`open_turn_context(capture_evidence=...)` 控制是否采集
+  证据正文，工具侧只读 `capture_evidence_enabled()`；
+  `app/agent/runtime/turn.py::_aggregate_sub_evidence` 把多次派发的 chunk_id 去重、
+  local/web 合计，写入 `query_runs.topk_*`；返回值额外带 `sub_outcomes` 供评测使用。
 - `app/eval/judge.py`：纯函数（配置守卫、prompt、JSON 解析、claims 重算、
   Recall/MRR、汇总）+ CLI（check / run / calibrate）。
 - `app/conf/judge_config.py` + `.env`：`JUDGE_MODEL`（默认 deepseek-v4-pro）必须与
@@ -2294,7 +2298,8 @@ Ragas/DeepEval 属于「离线指标库」，当前 gold 集与断言还没到�
 
 | 子系统 | 文件 |
 |---|---|
-| 主 agent / 统一执行函数 | [app/agent/runtime/main_agent.py](../app/agent/runtime/main_agent.py) |
+| 主 agent（组装 / 路由） | [app/agent/main_agent.py](../app/agent/main_agent.py) |
+| 一轮执行骨架 | [app/agent/runtime/turn.py](../app/agent/runtime/turn.py) |
 | 流消费 / 终稿提取 | [app/agent/runtime/stream_consumer.py](../app/agent/runtime/stream_consumer.py) |
 | 配图/商品对账 | [app/agent/runtime/answer_reconcile.py](../app/agent/runtime/answer_reconcile.py) |
 | 执行流中文标签 | [app/agent/runtime/trace_labels.py](../app/agent/runtime/trace_labels.py) |

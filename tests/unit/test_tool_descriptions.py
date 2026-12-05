@@ -1,5 +1,5 @@
 """所有暴露给模型的工具必须有 docstring（LangChain 用它生成工具描述）。"""
-from app.agent.runtime.main_agent import MAIN_AGENT_TOOLS
+from app.agent.main_agent import MAIN_AGENT_TOOLS
 from app.agent.tools.order.tools import ORDER_TOOLS
 from app.agent.tools.policy.tools import search_platform_policy
 from app.agent.tools.product_guide.tools import PRODUCT_GUIDE_TOOLS

@@ -1,9 +1,10 @@
 # 代码与目录结构规范
 
-> 目标：让「对话智能体 / 导入 ETL / 评测 / 基础设施」边界清晰，新人能按目录判断代码该放哪。
+> 目标：让「单 Agent 运行时 / 工具域 / 会话记忆 / 导入 ETL / 评测 / 基础设施」边界清晰，
+> 新人能按目录判断代码该放哪。
 > **本文是结构权威**；与 HANDOFF/README 冲突时以本文为准，状态与坑以 HANDOFF 为准。
 
-## 1. 当前目录（2026-12-05）
+## 1. 当前目录（2026-12-05 D47）
 
 ```text
 app/
@@ -12,43 +13,57 @@ app/
     agent_grpc.py           # 8003 gRPC
     import_http.py          # 8001 知识库导入
   agent/
-    runtime/                # 主 agent 运行时（对用户说话的唯一出口）
-      main_agent.py         # 组合根 + 一轮执行骨架 + 入口
-      stream_consumer.py    # LangGraph 流 → 执行流事件；终稿提取
-      answer_reconcile.py   # 配图/商品按最终回复裁剪与合并
-      trace_labels.py       # 执行过程的中文标签（不暴露工具名/参数）
-      grounding.py          # 终稿接地校验
-      events.py / forms.py / stream_buffer.py / tool_context.py / tool_errors.py
+    main_agent.py           # 组装（system prompt / MAIN_AGENT_TOOLS / build_main_agent）
+                            # + 路由 run_main_agent（身份 → 内部事件 / 护栏 / 表单 / 问答）
     api/                    # 对外 HTTP/gRPC 适配（query / grpc / eval / proto）
-    tools/                  # 仅主 agent 直接挂载的共享工具（report / tone_faq）
-    capabilities/           # 主 agent 挂载的能力包（原 subagents/，2026-12-05 更名）
-      product_kb/           # 产品知识库 RAG 图（图型特例）
-        application/        # graph / product_resolver / nodes
-        domain/             # state / outcome
-      product_guide/        # 商品导购工具组
-        api/tools.py        # 主 agent 直连工具
-        application/        # ProductGuideService / SemanticSearchService / Formatter
-        domain/             # models / ports
-        infrastructure/     # catalog / embedding / card / profile
-      order_service/        # 订单售后工具组
-        api/{query,actions,tools}.py   # 仅工具签名适配
-        application/        # order_query_service / order_action_service / graphs / nodes
-        domain/             # state / rules / ports
-        infrastructure/     # 预留（共享客户端已上移 app/clients）
-      policy_agent/         # 平台政策工具
-        api/tools.py
-        application/        # PolicyService（只依赖端口）
-        domain/             # ports
+    runtime/                # 一轮执行骨架
+      turn.py               #   _TurnContext / 护栏 / 敏感 / 表单分支 / execute / finalize
+      internal_events.py    #   Java 内部事件（催发货 / 催退款 / 下单确认）
+      stream_consumer.py    #   LangGraph 流 → 执行流事件；终稿提取
+      stream_buffer.py
+      grounding.py          #   终稿接地校验
+      answer_reconcile.py   #   配图/商品按最终回复裁剪与合并
+      trace_labels.py       #   执行过程的中文标签（不暴露工具名/参数）
+    context/                # 本轮执行上下文（ContextVar，open/close 成对）
+      turn.py               #   联网开关 / 用户原话 / 历史主体 / 上一轮答案 / 证据采集
+      collectors.py         #   子图结局 / 配图 / 商品卡片 / 表单收集器
+    memory/                 # 跨轮记忆策略（IO 仍在 app/clients）
+      session.py            #   历史读写、消息组装
+      anchors.py            #   答案锚点（Redis，24h）
+      forms.py              #   表单一次性认领（Redis SET NX）
+    common/                 # 无状态契约：无业务、无 IO、无生命周期
+      events.py             #   final 事件 / turn result
+      tool_errors.py        #   ToolError 分类
+    tools/                  # 所有工具实现（按业务域分包）
+      product_kb/           #   检索图 + search_product_kb
+        tool.py             #     工具入口 / _rag_task / 子图结局
+        graph.py            #     图编译
+        nodes/              #     检索图节点
+        state.py / outcome.py / product_resolver.py
+      product_guide/        #   导购工具域
+        tools.py / product_guide_service.py / semantic_search_service.py
+        ports.py / models.py / formatter.py
+        catalog_gateway.py / embedding_gateway.py / card_sink.py / profile_tools.py
+      order/                #   订单工具域
+        tools.py / query.py / actions.py
+        order_query_service.py / order_action_service.py
+        graphs/ nodes/ state.py / rules.py / ports.py
+      policy/               #   平台政策工具域
+        tools.py / policy_service.py / ports.py
+      report.py             #   消费报告
+      tone_faq.py           #   话术库检索
+      forms.py              #   表单工具（只下发表单，不办理）
   clients/                  # 外部依赖适配（只做 IO，不依赖业务）
     its_mygo_client.py      # Java 内部接口（共享）
     policy_repository.py    # 政策 Milvus 集合（共享）
     milvus / mongo / redis / minio / neo4j / mcp ...
   conf/                     # 所有配置类；环境变量只在这里读取（启动/CLI 例外）
-    lm / embedding / reranker / milvus / minio / pricing / pipeline / budget /
-    product_guide / order_service / policy / tone_faq / storage / service / auth ...
   importing/                # 导入 ETL：graph / state / api / nodes
   eval/                     # 评测：cases / judge / runner / case_store
-  core/                     # 横切关注点：logger / usage / 护栏 / 依赖探活
+  core/                     # 横切关注点
+    request_context.py      #   全 app 的 trace / usage 归因
+    tool_context.py         #   工具票据身份（agent 与 clients 共用）
+    logger / usage / 护栏 / 依赖探活 / stage_timing
   utils/                    # 历史工具（任务状态、SSE、路径、文档管理）——待迁
   lm/                       # LLM / embedding / rerank / BM25 客户端
 scripts/                    # 运维脚本（argparse / main）
@@ -61,37 +76,55 @@ tests/                      # 所有测试代码；按 unit / regression / integ
 ## 2. 依赖方向
 
 ```text
-entrypoints → agent / importing / eval → clients / conf / lm / core / utils
+api → main_agent → runtime → tools → memory
+                        ↘        ↘        ↘
+                         context   common   app/clients · conf · lm · core
 ```
 
-- `entrypoints` 不写业务；业务模块不 import 入口模块。
-- `app/clients` 只做外部 IO，**不 import agent / importing / eval**。
-- `app/conf` 不 import 业务；业务只使用配置对象，不直接读环境变量。
-- **能力包之间不直接互相 import**：跨域能力放 `app/clients` 或由主 agent 编排。
-  - 例外：`product_kb` 是图型特例，节点直接依赖 `app/clients` / `app/lm`；
-    `_rag_task` 因依赖本轮 ContextVar 仍留在 `runtime/main_agent.py`。
-- 兼容 shim 只允许「旧路径 → 新路径」单向转发；新增代码禁止引用旧路径。
+- `context/` 与 `common/` 是叶子层：不 import 任何 agent 业务模块。
+  - `context`：有 set/reset 生命周期的本轮状态（ContextVar）；
+  - `common`：无状态契约与类型。
+- `tools/<域>/` 可以 import `context` / `common` / `app/clients|conf|lm|core`；
+  **不得 import runtime**（否则形成 tools→runtime→tools 的循环）。
+- `memory/` 只依赖 `context` / `common` / `app/clients|conf|core`，不 import `tools`。
+- `runtime/` 可以 import `tools` / `memory` / `context` / `common`。
+- `main_agent.py` 是组合根与路由，可以 import 全部。
+- `api/` 只 import `main_agent` / `common` / `memory`；不直接 import `tools`。
+- `app/clients` 只做外部 IO，**不 import agent / importing / eval**；
+  工具票据在 `app/core/tool_context.py`，clients 读它不再反向依赖 agent。
 
 ## 3. 分层约定
 
-- **工具域**（order-service / product-guide / policy-agent）：
-  `api/*` 只做模型工具适配 → `application/*` 业务服务 →
-  `domain/*` DTO/state/Protocol 端口 → `infrastructure/*` 具体外部实现。
-  2026-12-05 D45 起不再有声明式 subagent 包装（`agent.py` 已删除），
-  能力包只导出图或工具，由主 agent 直接挂载。
-- **图型域**（product-kb）：`application/graph|nodes` 是 LangGraph 直接调用的函数，
-  `domain/state|outcome` 是状态与结局；不强行搬 Java 的 getter/setter/Factory。
-- `api/tools.py` 只做参数收敛、默认值、错误转文案；业务规则不得写在这里。
-- `application` 只依赖 `domain` 端口；具体实现由 `api/tools.py` 或模块级组合根注入
-  （如检索图的 `get_retrieval_app()`）。
+- **工具域**（`tools/product_guide|order|policy`）：
+  `tools.py` 只做模型工具适配（参数收敛、默认值、错误转文案）→
+  业务在 `*_service.py` → 端口在 `ports.py` → 外部实现在 `*_gateway.py` / `app/clients`。
+  不再为每个域复制 `api/application/domain/infrastructure` 四层目录。
+- **图型域**（`tools/product_kb`）：`graph.py` / `nodes/` 是 LangGraph 直接调用的函数，
+  `state.py` / `outcome.py` 是状态与结局；不强行搬 Java 的 getter/setter/Factory。
+- **表单**：下发工具在 `tools/forms.py`，本轮收集器在 `context/collectors.py`，
+  一次性认领在 `memory/forms.py`，回传分发在 `runtime/forms.py`。
 - 服务端口配置在 `app/conf/service_config.py`；注意 `RAG_*_PORT` 是 compose 宿主机映射，
   不是进程内部监听端口。
 
+### context / memory / common 的边界
+
+| 层 | 生命周期 | 载体 | 例子 |
+|---|---|---|---|
+| `agent/context/` | 一轮对话，进程内 | ContextVar | 联网开关、用户原话、子图产物、商品卡、表单收集器 |
+| `agent/memory/` | 跨轮/跨请求 | Mongo / Redis（经 clients） | 会话历史、答案锚点、表单一次性认领 |
+| `agent/common/` | 无 | 纯类型/函数 | 事件契约、ToolError |
+| `app/core/*context` | 一次请求/运行，全 app | ContextVar | trace_id、usage 归因、工具票据 |
+
+ContextVar 只允许在 `run_main_agent` 的 `open_*` / `close_*` 边界内 set/reset；
+工具侧只读访问器，不自己 reset。新增上下文变量必须同时补生命周期测试
+（`tests/unit/test_context_lifecycle.py`）。
+
 ## 4. 命名
 
-- 模块文件 `snake_case.py`，单数名词；包用复数表示集合（`nodes/`、`tools/`、`clients/`）。
+- 模块文件 `snake_case.py`，单数名词；包用复数表示集合（`nodes/`、`clients/`）。
 - 类 `PascalCase`，函数/变量 `snake_case`，常量 `UPPER_SNAKE_CASE`。
 - 图节点统一 `node_<动作>.py`，导出 `node_<动作>(state)`。
+- 工具域的文件名：`tools.py`（模型工具）、`*_service.py`（业务）、`ports.py`（端口）。
 - 一次性脚本 `scripts/<动词>_<对象>.py`，入口 `main()` + `argparse`。
 
 ## 5. 测试
@@ -107,7 +140,7 @@ entrypoints → agent / importing / eval → clients / conf / lm / core / utils
 - 手工联调/演示脚本放 `scripts/dev/`；真正的 CLI / 服务入口才保留 `__main__`。
 - 新增用例优先写 pytest；`pytest -m regression` 只跑历史回归，
   `pytest -m "not integration"` 跳过真实依赖。
-- 当前规模（2026-12-05）：pytest **230 passed / 30 skipped**；
+- 当前规模（2026-12-05 D47）：pytest **232 passed / 30 skipped**；
   其中 `-m regression` **44 passed / 8 skipped**。
 
 ## 6. 配置与日志
@@ -121,24 +154,22 @@ entrypoints → agent / importing / eval → clients / conf / lm / core / utils
 ## 7. 已完成的治理（2026-11-22，持续更新）
 
 - 所有提示词在 `prompts/`，代码通过 `load_prompt` 读取。
-- 四个能力包（`product_kb` 检索图 + `product_guide` / `order_service` / `policy_agent` 工具组）
-  统一 `api/application/domain/infrastructure` 骨架；配置在 `app/conf`。
-- 2026-12-05 D45 更名：`app/agent/subagents/` → `app/agent/tools/`，
-  检索图访问器 `get_subagent_app()` → `get_retrieval_app()`，与「单 Agent + 工具」架构对齐。
+- 2026-12-05 D47：`app/agent/` 顶层按运行时角色切分
+  （`main_agent.py / api / runtime / context / memory / common / tools`），
+  四个工具域不再使用 `api/application/domain/infrastructure` 四层骨架。
+- 工具票据从 `agent/runtime/tool_context.py` 移到 `app/core/tool_context.py`，
+  修掉 `app/clients → app/agent` 的反向依赖。
 - `its_mygo_client` / `policy_repository` 已上移到 `app/clients`，切断工具域互相 import。
-- product-guide 的 `get_user_profile` 已移入 `product_guide/infrastructure`。
-- order-service 的查询/动作业务已移入 `application`，`api` 只保留工具适配。
-- policy-agent 的 `PolicyService` 只依赖 `domain/ports.PolicyRepositoryPort`。
-- `main_agent` 已拆出 `stream_consumer` / `answer_reconcile` / `trace_labels`。
+- `main_agent.py` 从 1052 行降到 268 行：只留组装与路由；
+  执行骨架在 `runtime/turn.py`，检索工具在 `tools/product_kb/tool.py`。
 - 旧的 `docker/*.yml` 已删除，本地基础设施统一用 ItsMyGo `dev-infra`。
 
 ## 8. 待办（已识别，尚未迁）
 
 1. `app/core` 与 `app/utils` 仍混有业务/基础设施：`task_utils`、`document_admin`、
    `knowledge_gaps` 需要按 `shared/` / `infrastructure/` / `services/` 再拆。
-2. `main_agent.py` 仍较大：turn runner、ContextVar、表单/内部事件待拆；
-   自测部分已随 D46 迁入 `tests/`。
-3. `product_kb` 还没有 `domain/ports.py` / `infrastructure/`，节点直接依赖 Milvus/Redis；
+2. `tools/product_kb` 还没有 `ports.py` / 独立 gateway，节点直接依赖 Milvus/Redis；
    这是图型特例，迁移前先保持现状。
-4. `pytest` 与 CI 已接入并作为唯一测试入口；历史 `_check_*` 已全部迁入 `tests/regression/`。
-5. `output/` 下的旧重导脚本已改导入 `app.importing.api`；`app/import_process` shim 已删除。
+3. `api/query_service.py` 的会话列表/历史仍直接调 `app/clients`；
+   后续统一走 `memory/session.py`，让「读会话」只有一个入口。
+4. `scripts/dev/` 的文件名仍带旧路径（`agent_capabilities_...`），只影响观感，后续可批量改名。

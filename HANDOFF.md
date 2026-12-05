@@ -78,6 +78,10 @@
 - **测试代码与生产代码分离（2026-12-05）**：`app/` 不再有 `_check_*` / 非入口
   `__main__`；历史用例全部迁 `tests/regression/`，手工联调迁 `scripts/dev/`；
   `app/core/regression.py` 删除，CI 只跑 pytest（§3.144，architecture D46）。
+- **单 Agent 目录按运行时角色切分（2026-12-05）**：`app/agent/` 顶层改为
+  `main_agent.py / api / runtime / context / memory / common / tools`，四个工具域折叠
+  `api/application/domain/infrastructure` 四层骨架；`context` 独立承接本轮 ContextVar，
+  `memory` 承接跨轮策略，票据下沉 `app/core/tool_context.py`（§3.145，architecture D47）。
 
 **下一步**：新业务能力 / 月末演示场景；评估按
 [docs/evaluation-plan.md](docs/evaluation-plan.md) 推进，需求与里程碑见
@@ -5405,6 +5409,43 @@ CI 要跑 `pytest` + `python -m app.core.regression` 两步。Python 的 `app/` 
 - `python -m compileall -q scripts/dev app` 通过；全仓 `app/` 无 `_check_*`、无白名单外
   `__main__`。
 - 手工 `scripts/dev/` 脚本只做了编译检查，未逐个连真实依赖运行。
+
+### 3.145 单 Agent 目录按运行时角色重构（D47，2026-12-05）
+
+**背景**：D45 去掉 subagent 后，§3.143 只是改了父包名，四个包内部仍是
+`api/application/domain/infrastructure` 四层骨架 —— 等于四套「小应用」，目录仍在按
+「子智能体」组织，而单 agent 下它们只是工具域的实现细节。新人无法从顶层判断请求链路；
+`context`（本轮 ContextVar）与跨轮状态混在一起，`tool_context` 还让 `app/clients`
+反向 import `app/agent`。
+
+**最终结构**：
+- `app/agent/` 顶层按运行时角色：`main_agent.py`（组装 + 路由）/ `api/` / `runtime/` /
+  `context/` / `memory/` / `common/` / `tools/`。
+- `main_agent.py` 1052 → 268 行：只留 system prompt、`MAIN_AGENT_TOOLS`、
+  `build_main_agent`、`run_main_agent`（身份 → 内部事件 / 护栏 / 敏感 / 表单 / 问答）与 CLI；
+  执行骨架拆到 `runtime/turn.py`（`_TurnContext` / 四个分支 / `_execute_turn` /
+  `_finalize_turn`），内部事件到 `runtime/internal_events.py`，检索工具到
+  `tools/product_kb/tool.py`。
+- `context/turn.py`：本轮输入与开关（联网 / 用户原话 / 历史主体 / 上一轮答案 / 证据采集）；
+  `context/collectors.py`：子图结局 / 配图 / 商品卡 / 表单收集器；统一 `open_*` / `close_*`，
+  工具侧只读。`memory/{session,anchors,forms}.py`：历史、答案锚点、表单一次性认领
+  （Redis SET NX）。`common/{events,tool_errors}.py` 只留无状态契约。
+- 四个工具域折叠为 `tools.py` + `*_service.py` + `ports.py` + `*_gateway.py`（图型域保留
+  `graph.py/nodes/`）；`report.py` / `tone_faq.py` / `forms.py` 直接挂 `tools/`。
+- 工具票据移到 `app/core/tool_context.py`，`app/clients/its_mygo_client.py` 不再 import agent。
+- 依赖方向：`api → main_agent → runtime → tools → memory`，`context` / `common` 为叶子层。
+
+**增量与验证**（每步 pytest 全绿后提交）：
+1. `faf740a` 顶层迁移 + context / common 下沉；
+2. `9a529be` 四层骨架折叠；
+3. `9fb06cb` memory / forms / main_agent 拆分；
+4. 收尾：`runtime/main_agent.py` → `app/agent/main_agent.py`（顶层），import 与结构文档同步。
+- `.venv/Scripts/python.exe -m pytest -q` → **232 passed / 30 skipped**；
+- `-m regression` → **44 passed / 8 skipped**；守卫 2 passed；
+- `python -m compileall app tests scripts` 通过。
+
+**刻意没改**：运行时行为与对外契约；usage 归因键 `rag_subagent`（遥测口径，理由同
+§3.143）；日志节点名 `main_agent`；`tests/` 不镜像 app（D46）。
 
 ## 4. 已知陷阱（踩过的坑，务必注意）
 

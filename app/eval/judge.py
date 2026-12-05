@@ -600,7 +600,7 @@ def _cleanup_eval_session(session_id: str, run_ids: List[str], rag_session_ids: 
 def run_case(case: dict, run_idx: int = 1, enable_web_search: bool = False,
              keep: bool = False) -> dict:
     """回放一条用例，取最终答案与证据，再 judge"""
-    from app.agent.runtime.main_agent import run_main_agent
+    from app.agent.main_agent import run_main_agent
     from app.clients.mongo_history_clients import ensure_session_owner, save_chat_message
 
     case_id = str(case.get("id") or "unknown")

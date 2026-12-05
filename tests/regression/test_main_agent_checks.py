@@ -1,4 +1,4 @@
-"""main_agent 回归用例（从 app/agent/runtime/main_agent.py 迁出）。
+"""main_agent 回归用例（从 app/agent/main_agent.py 迁出）。
 
 这些检查直接操作 main_agent 的模块级符号；`_ma` 用于 monkeypatch，
 `globals().update` 让原样迁出的函数能继续看到同名函数/常量。
@@ -16,7 +16,7 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 import app.agent.runtime.internal_events as _events
-import app.agent.runtime.main_agent as _ma
+import app.agent.main_agent as _ma
 import app.agent.runtime.turn as _turn
 import app.agent.tools.product_kb.tool as _rag_tool
 from app.agent.runtime.trace_labels import TRACE_TOOL_LABELS as _TRACE_TOOL_LABELS
