@@ -1,49 +1,49 @@
-"""app.agent.runtime.forms 回归用例（从生产模块迁出，2026-12-05 D46）。
+"""app.agent.tools.forms 回归用例（D48 Phase 5：interrupt 表单）。
 
-保留原 `_check_*` 的事故注释与「空列表 = 通过」契约；pytest 只负责收集与跳过。
+工具在 `interrupt()` 处挂起；这里 monkeypatch `interrupt` 模拟「用户提交后恢复」，
+只验证恢复后的业务动作与文案，不依赖 LangGraph / Redis / Java。
 """
 import pytest
 
-import app.agent.runtime.forms as _mod
 import app.agent.tools.forms as _form_tools
-from app.agent.context import close_collectors, current_forms, open_collectors
 
-globals().update({k: v for k, v in vars(_mod).items() if not k.startswith("__")})
-globals().update({k: v for k, v in vars(_form_tools).items() if not k.startswith("__")})
-
-# D48：工具已包装成 StructuredTool；本文件测业务行为，直接取回底层函数。
+# 本文件测业务行为，直接取回底层函数（Form 工具已包装成 StructuredTool）
 request_refund_reason_form = _form_tools.request_refund_reason_form.func
 request_address_edit_form = _form_tools.request_address_edit_form.func
 
 
-def _check_forms_roundtrip() -> list:
-    """回归：下发 → 回传 → 按 form_type 调工具；过期/重复/缺值都拒绝。"""
-    problems = []
-    collectors = open_collectors()
-    try:
-        text = request_refund_reason_form("20261107164942602122")
-        forms = current_forms()
-        if len(forms) != 1:
-            problems.append(f"表单未入收集器：{forms}")
-        if "表单" not in text or "还没有申请退款" not in text:
-            problems.append(f"下发文案口径不对：{text!r}")
-        form = forms[0]
-        if form.get("form_type") != "refund_reason":
-            problems.append(f"form_type 不对：{form.get('form_type')}")
-        if (form.get("meta") or {}).get("orderNo") != "20261107164942602122":
-            problems.append(f"meta 没带订单号：{form.get('meta')}")
-        # 评审结论 §9：原因选项由平台补全，rag_helper 不硬编码
-        if (form.get("fields") or [{}])[0].get("options"):
-            problems.append("退款原因选项不应由 rag_helper 硬编码")
-    finally:
-        close_collectors(collectors)
+def _run_with_resume(resume, fn, *args):
+    """模拟中断恢复：捕获下发的表单，按 resume 规则返回提交值。"""
+    captured = {}
+    real_interrupt = _form_tools.interrupt
 
-    # 回传：直接调工具（打桩 prepare_refund，验证参数是表单里的 reason）
+    def fake_interrupt(payload):
+        captured["payload"] = payload
+        if callable(resume):
+            return resume(payload)
+        return resume
+
+    _form_tools.interrupt = fake_interrupt
+    try:
+        text = fn(*args)
+    finally:
+        _form_tools.interrupt = real_interrupt
+    return text, captured.get("payload") or {}
+
+
+def _check_forms_roundtrip() -> list:
+    """回归：下发 → 模拟提交 → 恢复后按 form_type 调业务动作。
+
+    覆盖：退款原因 / 地址修改 / 原因缺失 / form_id 对不上 / 地址必填缺失。
+    """
+    problems = []
+
+    # ── 退款原因：恢复后生成退款草稿（打桩 prepare_refund）──
     import app.agent.tools.order.actions as oa
+    from langchain_core.tools import tool
+
     real_prepare = oa.prepare_refund
     calls = []
-
-    from langchain_core.tools import tool
 
     @tool("prepare_refund")
     def _fake_prepare(order_no: str, reason: str = "") -> str:
@@ -53,80 +53,76 @@ def _check_forms_roundtrip() -> list:
 
     oa.prepare_refund = _fake_prepare
     try:
-        form = build_form(form_type="refund_reason", title="t",
-                          fields=[{"name": "reason", "type": "select"}],
-                          meta={"orderNo": "NO1"})
-        history = [{"role": "assistant", "forms": [form]}]
-        result = dispatch_form_result(form["form_id"], {"reason": "商品有瑕疵"}, history)
-        if not result.get("ok") or calls != [("NO1", "商品有瑕疵")]:
-            problems.append(f"回传未直接调工具：result={result} calls={calls}")
-        if "退款申请草稿" not in result.get("answer", ""):
-            problems.append(f"回传回答不对：{result.get('answer')!r}")
+        text, payload = _run_with_resume(
+            lambda p: {"form_id": p["form"]["form_id"],
+                       "values": {"reason": "商品有瑕疵"}},
+            request_refund_reason_form, "NO1")
+        form = payload.get("form") or {}
+        if form.get("form_type") != "refund_reason":
+            problems.append(f"form_type 不对：{form.get('form_type')}")
+        if (form.get("meta") or {}).get("orderNo") != "NO1":
+            problems.append(f"meta 没带订单号：{form.get('meta')}")
+        if (form.get("fields") or [{}])[0].get("options"):
+            problems.append("退款原因选项不应由 rag_helper 硬编码")
+        if calls != [("NO1", "商品有瑕疵")]:
+            problems.append(f"恢复后没有按表单值调工具：calls={calls}")
+        if "退款申请草稿" not in text:
+            problems.append(f"恢复后的回答不对：{text!r}")
 
-        # 已用过（历史里出现 form_result_for）→ 拒绝
-        used_hist = [{"role": "assistant", "forms": [form]},
-                     {"role": "assistant", "form_result_for": form["form_id"]}]
-        again = dispatch_form_result(form["form_id"], {"reason": "其他"}, used_hist)
-        if again.get("kind") != "expired":
-            problems.append(f"重复提交未被拒绝：{again}")
+        # 原因缺失 → 固定提示，不调工具
+        calls.clear()
+        text, _ = _run_with_resume(
+            lambda p: {"form_id": p["form"]["form_id"], "values": {}},
+            request_refund_reason_form, "NO1")
+        if "退款原因还没有选" not in text or calls:
+            problems.append(f"缺原因没拦下：text={text!r} calls={calls}")
 
-        # 过期 → 拒绝
-        old = build_form(form_type="refund_reason", title="t", fields=[], meta={"orderNo": "NO1"})
-        old["created_at"] = int(time.time()) - FORM_TTL_SECONDS - 10
-        expired = dispatch_form_result(old["form_id"], {"reason": "其他"},
-                                       [{"role": "assistant", "forms": [old]}])
-        if expired.get("kind") != "expired":
-            problems.append(f"过期表单未被拒绝：{expired}")
-
-        # 缺原因 → 拒绝
-        missing = dispatch_form_result(form["form_id"], {}, [{"role": "assistant", "forms": [form]}])
-        if missing.get("kind") != "invalid":
-            problems.append(f"缺值未被拒绝：{missing}")
-
-        # 改地址：下发 + 回传直接调 Java 内部接口（打桩）
-        addr_collectors = open_collectors()
-        try:
-            addr_text = request_address_edit_form(1590)
-            addr_forms = current_forms()
-        finally:
-            close_collectors(addr_collectors)
-        if not addr_forms or addr_forms[0].get("form_type") != "address_edit":
-            problems.append(f"地址表单未下发：{addr_forms}")
-        addr_form = addr_forms[0] if addr_forms else {}
-        import app.clients.its_mygo_client as imc
-        real_call = imc.call
-        sent = {}
-
-        def _fake_call(path, payload=None, **kwargs):
-            sent.update(path=path, payload=payload)
-            return {"summary": {"address": {"receiver": "李四", "address": "杭州市西湖区"}}}, ""
-
-        imc.call = _fake_call
-        try:
-            addr_result = dispatch_form_result(
-                addr_form.get("form_id"),
-                {"receiver": "李四", "phone": "13800002222", "province": "浙江省",
-                 "city": "杭州市", "district": "西湖区", "detail": "文三路 1 号"},
-                [{"role": "assistant", "forms": [addr_form]}])
-        finally:
-            imc.call = real_call
-        if not addr_result.get("ok") or sent.get("path") != "/internal/agent/actions/address":
-            problems.append(f"改地址未走内部接口：{addr_result} / {sent}")
-        if addr_result.get("ok") and "已更新" not in addr_result.get("answer", ""):
-            problems.append(f"改地址回答不对：{addr_result.get('answer')!r}")
-        # 必填缺失 → 拒绝且不调接口
-        sent.clear()
-        imc.call = _fake_call
-        try:
-            addr_missing = dispatch_form_result(
-                addr_form.get("form_id"), {"receiver": "李四"},
-                [{"role": "assistant", "forms": [addr_form]}])
-        finally:
-            imc.call = real_call
-        if addr_missing.get("kind") != "invalid" or sent:
-            problems.append(f"地址必填缺失未拦下：{addr_missing} / {sent}")
+        # form_id 对不上 → 按失效处理，不调工具
+        calls.clear()
+        text, _ = _run_with_resume(
+            {"form_id": "form_other", "values": {"reason": "商品有瑕疵"}},
+            request_refund_reason_form, "NO1")
+        if "失效" not in text or calls:
+            problems.append(f"form_id 对不上没拦下：text={text!r} calls={calls}")
     finally:
         oa.prepare_refund = real_prepare
+
+    # ── 改地址：恢复后直接调 Java 内部接口（打桩 call）──
+    import app.clients.its_mygo_client as imc
+    real_call = imc.call
+    sent = {}
+
+    def _fake_call(path, payload=None, **kwargs):
+        sent.update(path=path, payload=payload)
+        return {"summary": {"address": {"receiver": "李四",
+                                        "address": "杭州市西湖区"}}}, ""
+
+    imc.call = _fake_call
+    try:
+        text, payload = _run_with_resume(
+            lambda p: {"form_id": p["form"]["form_id"],
+                       "values": {"receiver": "李四", "phone": "13800002222",
+                                  "province": "浙江省", "city": "杭州市",
+                                  "district": "西湖区", "detail": "文三路 1 号"}},
+            request_address_edit_form, 1590)
+        form = payload.get("form") or {}
+        if form.get("form_type") != "address_edit":
+            problems.append(f"地址 form_type 不对：{form.get('form_type')}")
+        if sent.get("path") != "/internal/agent/actions/address":
+            problems.append(f"改地址没走内部接口：{sent}")
+        if "已更新" not in text:
+            problems.append(f"改地址回答不对：{text!r}")
+
+        # 必填缺失 → 固定提示，不调接口
+        sent.clear()
+        text, _ = _run_with_resume(
+            lambda p: {"form_id": p["form"]["form_id"],
+                       "values": {"receiver": "李四"}},
+            request_address_edit_form, 1590)
+        if "不完整" not in text or sent:
+            problems.append(f"地址必填缺失没拦下：text={text!r} sent={sent}")
+    finally:
+        imc.call = real_call
     return problems
 
 

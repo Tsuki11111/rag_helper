@@ -9,6 +9,7 @@ from typing import Any
 from langchain.agents.middleware import AgentMiddleware
 from langchain.agents.middleware.types import ToolCallRequest
 from langgraph.config import get_stream_writer
+from langgraph.errors import GraphBubbleUp
 
 from app.agent.runtime.trace_labels import TRACE_MAIN_AGENT, trace_tool_label
 
@@ -34,6 +35,9 @@ class TraceToolMiddleware(AgentMiddleware):
         _emit("tool", trace_tool_label(request.tool.name))
         try:
             result = handler(request)
+        except GraphBubbleUp:
+            # 表单 interrupt：不是工具出错，只是挂起等用户提交，不发「遇到问题」
+            raise
         except Exception:
             _emit("result", "遇到问题")
             raise
@@ -45,6 +49,8 @@ class TraceToolMiddleware(AgentMiddleware):
         _emit("tool", trace_tool_label(request.tool.name))
         try:
             result = await handler(request)
+        except GraphBubbleUp:
+            raise
         except Exception:
             _emit("result", "遇到问题")
             raise

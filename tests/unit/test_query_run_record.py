@@ -32,7 +32,7 @@ def test_all_write_sites_declared_in_contract():
         assert keys <= declared, f"未在契约里声明的字段：{sorted(keys - declared)}"
     # 读写两侧自动补的字段也要在契约里；总字段数钉死，防漏登记
     assert {"datetime", "_id"} <= declared
-    assert len(declared) == 28
+    assert len(declared) == 29
 
 
 def test_unknown_key_warns_but_still_writes(monkeypatch):

@@ -7,13 +7,10 @@
 """
 from app.agent.context.collectors import (
     TurnCollectors,
-    add_form,
     add_product_cards,
     add_sub_images,
     add_sub_outcome,
     close_collectors,
-    current_forms,
-    merge_forms,
     open_collectors,
 )
 from app.agent.context.turn import TurnContext
@@ -21,12 +18,9 @@ from app.agent.context.turn import TurnContext
 __all__ = [
     "TurnContext",
     "TurnCollectors",
-    "add_form",
     "add_product_cards",
     "add_sub_images",
     "add_sub_outcome",
     "close_collectors",
-    "current_forms",
-    "merge_forms",
     "open_collectors",
 ]

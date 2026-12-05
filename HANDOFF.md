@@ -82,11 +82,12 @@
   `main_agent.py / api / runtime / context / memory / common / tools`，四个工具域折叠
   `api/application/domain/infrastructure` 四层骨架；`context` 独立承接本轮 ContextVar，
   `memory` 承接跨轮策略，票据下沉 `app/core/tool_context.py`（§3.145，architecture D47）。
-- **框架化 Phase 1–4（2026-12-05）**：19 个工具改 `@tool` + `args_schema`；
+- **框架化 Phase 1–5（2026-12-05）**：19 个工具改 `@tool` + `args_schema`；
   `TurnContext` 走 `context_schema`；工具执行流走 custom stream；主 agent 接
   checkpointer（thread_id=session_id）+ `SummarizationMiddleware`，旧会话用
-  `chat_message` 播种一次，`chat_message` 转为持久展示投影（§3.146–§3.149，D48）。
-  下一步 Phase 5：表单改 `interrupt()` + `Command(resume=…)`，需同步 Java / proto。
+  `chat_message` 播种一次；表单改 `interrupt()` + `Command(resume=...)`，
+  外部 Converse / FormResult 契约不变（§3.146–§3.150，D48）。
+  下一步 Phase 6：grounding / reconcile / usage 收口 + 清理死代码。
 
 **下一步**：新业务能力 / 月末演示场景；评估按
 [docs/evaluation-plan.md](docs/evaluation-plan.md) 推进，需求与里程碑见
@@ -3324,6 +3325,11 @@ Java 端口做一次真实 transient 重试验证（注意：停 Java 会让 tic
 
 ### 3.76 会话内表单（双端落地，2026-11-07）
 
+> **历史记录**：2026-12-05 D48 Phase 5 起，rag_helper 内部已改为
+> `interrupt()` + `Command(resume=...)`，删除了 Redis 认领与历史回放；
+> 外部 Converse / FormResult 契约仍与本节一致。当前实现见 §3.150 与
+> implementation.md §5.9。
+
 **背景**：Java 侧评审通过 `docs/form-protocol-review.md`（§9 结论，2026-11-07）：
 方案 A（`ConverseRequest.form_result`）、`map<string,string>`、`forms` 放 `FinalEvent` /
 `HistoryMessage` 顶层、历史回放只读、TTL 600s、v0 最多 1 张、**Java 侧 Redis 一次性消费**、
@@ -5541,6 +5547,53 @@ checkpointer / 摘要完全没用上。D48 定下「checkpointer 管模型状态
 暂停 / 墙钟 / token 预算仍在 runner；Phase 5（interrupt 表单）留到下一阶段。
 **已知限制**：`SummarizationMiddleware` 的触发/保留阈值按消息条数设置，
 尚未用评测数据校准；先观察一轮再定 token 阈值。
+
+### 3.150 框架化 Phase 5：表单 interrupt / resume（D48，2026-12-05）
+
+**背景**：旧表单是「下发时放进 ContextVar 收集器，回传时按历史回放找 form，
+再用 Redis `SET NX` 认领，按 form_type 直接调工具」。这条链要自己维护一次性、
+过期、重复提交三件事，和 LangGraph 的断点恢复能力重复。
+
+**改动**：
+- `tools/forms.py`：两个表单工具改 `interrupt({"type":"form","prompt","form"})`；
+  恢复后 `interrupt()` 返回 `{form_id, values}`，校验 id 后直接执行
+  `prepare_refund` / 地址更新。`form_id` 由 `thread_id + tool_call_id` 确定性生成
+  （LangGraph 恢复时工具会从头重跑，随机 id 会对不上）。
+- `stream_consumer`：消费 `updates.__interrupt__`，抛 `FormInterrupted(payload, messages)`；
+  `_execute_turn` 捕获后本轮以 `prompt` 作为回答、把 `form` 放进 `final.forms`，
+  `query_runs.interrupted=True`。
+- `runtime/turn.py`：新增 `_pending_form`（读 `state.interrupts`）、`_form_expired`、
+  `_run_resume_branch`（无挂起 / id 不符 / 过期 → `_run_form_unavailable`；有效 →
+  `consume_stream(resume=...)`）、`_reset_pending_form`（用户改问其他问题时删 thread，
+  避免悬空工具调用）。删除 `_run_form_branch`。
+- 删除 `runtime/forms.py`、`memory/forms.py` 与收集器里的表单桶
+  （`add_form` / `current_forms` / `merge_forms`）。
+  状态认领不再由 Redis 承担；但框架不提供同一 thread 的并发恢复互斥，
+  所以在 `_run_resume_branch` 保留一个 300 秒 Redis 处理锁，防止两个并发提交
+  把 `prepare_refund` 执行两次。
+- **外部契约不变**：Java 继续在 `FinalEvent.forms` 收、在 `ConverseRequest.form_result`
+  提交；proto 只改注释，不需要新 RPC。
+- **顺带修掉一个真 bug**：`search_product_kb` 与表单工具的 `runtime` 参数是
+  `ToolRuntime[TurnContext] | None`，LangChain 1.x 的 `_injected_args_keys` 只认
+  非 union 注解，导致 `runtime` 一直是 `None`，Phase 2 的联网开关 / 证据采集实际
+  没生效。现在参数改为 `ToolRuntime[TurnContext]`，并把 `runtime: ToolRuntime`
+  声明进 `args_schema`（`tool_call_schema` 会过滤，模型仍看不到）；已加断言防回归。
+
+**验证**：新增 `tests/unit/test_form_interrupt.py`（8 条）；`test_forms_checks` 改为
+模拟 interrupt 恢复；全量 pytest **242 passed / 30 skipped**，`-m regression`
+**44 passed / 8 skipped**；守卫 2 passed；`compileall` / `git diff --check` 通过。
+`tests/conftest.py` 在导入 app 前关掉彩色控制台日志（loguru 按 Windows 控制台编码
+写字节，pytest fd 捕获按 UTF-8 读会解码失败）。
+
+**刻意没改**：写操作仍由 Java 确认卡片承担；`prepare_*` 的写语义与文案不变；
+工具失败后不自动重试，用户需重新发起表单。
+
+**已知限制**：
+- 模型若在同一轮同时调用表单工具和 `prepare_*`，恢复时 LangGraph 会重跑整个
+  tools 节点，`prepare_*` 可能执行两次；提示词已要求「表单这一轮只问这一件事」，
+  但还没有代码级硬隔离。
+- `interrupt` 依赖 checkpointer；Mongo 降级到 `InMemorySaver` 后进程重启会丢挂起表单，
+  此时 `form_result` 返回「表单已失效」，用户重新发起即可。
 
 ## 4. 已知陷阱（踩过的坑，务必注意）
 

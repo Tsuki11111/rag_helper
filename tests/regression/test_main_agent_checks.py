@@ -1079,14 +1079,10 @@ def _check_turn_result_branches() -> list:
     saved_runs: list = []
 
     real = {name: getattr(_turn, name) for name in (
-        "safe_save", "save_prior_answer", "save_query_run",
-        "get_recent_messages", "dispatch_form_result")}
+        "safe_save", "save_prior_answer", "save_query_run")}
     _turn.safe_save = lambda *a, **k: None
     _turn.save_prior_answer = lambda *a, **k: None
     _turn.save_query_run = saved_runs.append
-    _turn.get_recent_messages = lambda *a, **k: []
-    _turn.dispatch_form_result = lambda fid, values, history: {
-        "ok": True, "kind": "dispatched", "answer": "退款已提交"}
     events: list = []
     ctx = _TurnContext(session_id="selftest_turn_result", message="自测问题",
                        run_id="rt_guard", emit=events.append)
@@ -1097,7 +1093,8 @@ def _check_turn_result_branches() -> list:
             "unknown_event": _run_internal_event(
                 ctx.session_id, "no-such-event", "{}",
                 None, None, "rt_unknown", ctx.emit),
-            "form": _run_form_branch(ctx, {"form_id": "f1", "values": {}}),
+            "form": _run_form_unavailable(
+                ctx, "f1", "这张表单已经失效或提交过了。", "expired"),
         }
         acc = UsageAccumulator()
         acc.add({"ok": True, "prompt_tokens": 10, "completion_tokens": 5,
@@ -1109,11 +1106,10 @@ def _check_turn_result_branches() -> list:
         })
         run_finalize = saved_runs[-1]
 
-        # 表单失败口径：返回值仍是 answered（调用方按它决定事件），
+        # 表单失效口径：返回值仍是 answered（调用方按它决定事件），
         # 运行记录记 error 并标降级 —— 两者分裂是现状，钉住防止无声改变。
-        _turn.dispatch_form_result = lambda fid, values, history: {
-            "ok": False, "kind": "invalid", "answer": "表单处理失败，请重新发起一次。"}
-        form_failed = _run_form_branch(ctx, {"form_id": "f2", "values": {}})
+        form_failed = _run_form_unavailable(
+            ctx, "f2", "表单处理失败，请重新发起一次。", "invalid")
         run_form_failed = saved_runs[-1]
     except Exception as e:
         problems.append(f"跑分支时抛异常：{type(e).__name__}: {e}")
@@ -1154,7 +1150,7 @@ def _check_turn_result_branches() -> list:
         problems.append(f"收尾的运行记录不对：{run_finalize!r}")
     if form_failed.get("outcome") != "answered":
         problems.append(
-            f"表单分支返回值设计上恒 answered，实为 {form_failed.get('outcome')!r}")
+            f"表单失效分支返回值设计上恒 answered，实为 {form_failed.get('outcome')!r}")
     if run_form_failed.get("outcome") != "error":
         problems.append(
             f"表单失败时运行记录应记 error：{run_form_failed.get('outcome')!r}")

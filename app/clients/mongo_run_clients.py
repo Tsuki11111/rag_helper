@@ -135,7 +135,7 @@ class QueryRunRecord(TypedDict, total=False):
     degraded_list: List[str]
     ts: float                                # 写入时刻（epoch 秒）
 
-    # ── 只有表单回传 `runtime/turn.py::_run_form_branch` 写 ──
+    # ── 只有表单失效/过期 `runtime/turn.py::_run_form_unavailable` 写 ──
     form_result: Dict[str, str]              # {"form_id": ..., "kind": ...}
 
     # ── 只有问答收尾 `runtime/turn.py::_finalize_turn` 写 ──
@@ -147,6 +147,8 @@ class QueryRunRecord(TypedDict, total=False):
     images_count: int
     products_count: int
     web_only: bool
+    # 本轮在表单工具 interrupt 处挂起（等用户提交后从检查点恢复）
+    interrupted: bool
     topk_total: int
     topk_local: int
     topk_web: int

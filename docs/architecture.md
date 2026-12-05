@@ -134,7 +134,7 @@ Java ──gRPC Converse(message, session_id)──> agent 服务
 | `app/importing/` | 导入图：解析、切图、切分、产品主体识别、向量化、图谱导入、去重与续跑 | [implementation.md](implementation.md) §3 |
 | `app/agent/tools/product_kb/` | 检索图：产品确认、五路召回、RRF、重排、有界循环、答案生成与配图引用 | 同上 §4 |
 | `app/agent/main_agent.py` + `runtime/` | 主 agent 组装与路由（`run_main_agent`）、一轮执行骨架（`turn.py`）、19 个工具注册与挂载、事件流映射 | 同上 §5 |
-| `app/agent/context/` + `memory/` | 本轮 ContextVar（联网开关 / 收集器）与跨轮记忆（历史 / 答案锚点 / 表单一次性认领） | 同上 §5.13 |
+| `app/agent/context/` + `memory/` | 本轮 ContextVar（联网开关 / 收集器）与跨轮记忆（历史 / 答案锚点 / 检查点） | 同上 §5.13 |
 | `app/agent/tools/order/` | 订单查询、物流摘要、地址、下单/退款/催办草稿与执行图 | 同上 §5 + HANDOFF §3.58–§3.65 |
 | `app/agent/tools/product_guide/` | 商品目录检索、语义检索、商品卡收集与裁剪 | 同上 §5 |
 | `app/agent/tools/policy/` | 平台政策检索与回答 | 同上 §5 |
@@ -170,13 +170,18 @@ UI 一律渲染成灰字执行流。**`Trace` 只承载用户可读动作**：`a
 最后以 `FinalEvent.answer` 整段替换（防重复）。`FinalEvent.forms` 下发可交互表单
 （`FormRequest{form_id, form_type, title, description, fields, submit_label,
 expires_in_seconds, meta}`），`ConverseRequest.form_result{form_id, values}` 回传；
-`HistoryMessage.forms` 只读回放。服务端规则：**一轮最多 1 张**、`form_id` 一次性消费、
-TTL 600s、按 `form_type` **直接调工具**（不经过模型猜参数）；`meta` 是 agent 侧上下文
-（前端不渲染，例如 `{"orderNo": …}`）。首批只做 `refund_reason`；旧客户端不传
-`form_result` 时按普通文本对话，旧 Java 忽略 `forms` 即可兼容。
+`HistoryMessage.forms` 只读回放。服务端规则：一次只处理一张（多个中断依次恢复）、
+`form_id` 一次性消费、TTL 600s；D48 Phase 5 起内部改为表单工具 `interrupt()` 挂起、
+`form_result` 触发 `Command(resume=...)`，恢复后执行 `prepare_refund` / 地址更新
+（不再按 `form_type` 猜参数，也不再用 Redis 保存表单状态；只保留 300 秒防并发处理锁）。**对外契约不变**：Java 仍从
+`FinalEvent.forms` 收表单、在 `ConverseRequest.form_result` 提交，无需新 RPC。
+`meta` 是 agent 侧上下文（前端不渲染，例如 `{"orderNo": …}`）。首批只做
+`refund_reason`；旧客户端不传 `form_result` 时按普通文本对话，旧 Java 忽略 `forms`
+即可兼容。
 
-**与旧草案的两处实质差异**：`Confirm` / `Resume` 消失（产品确认由主 agent 对话承接，
-每轮都是新 `Converse`）；`Progress` 升级为 `Trace`（主 agent 与 subagent 同一种事件）。
+**与旧草案的两处实质差异**：`Confirm` RPC 消失（产品写操作确认由 Java 确认卡片承担）；
+表单恢复复用 `ConverseRequest.form_result`（内部 `Command(resume=...)`），不新增
+`Resume` RPC；`Progress` 升级为 `Trace`（主 agent 与 subagent 同一种事件）。
 
 **契约铁律**：proto 是双方唯一契约，本仓库是源头；**只加字段不删改**（老消息返回空列表）；
 改 proto 必须双端同步（Java 侧 ItsMyGo 直接生成 stub）。`run_id` 由本服务生成，
@@ -292,7 +297,7 @@ agent 工具 prepare（只生成草稿，不执行） → Java 落 agent_actions
 | D45 | **主循环去 deepagents，改 LangChain `create_agent`；product-kb 包成 `search_product_kb` 工具，order-service 先做工具组** | deepagents 只剩 `task` 一层间接：product-kb 是编译好的图、order-service 是 9 个工具，二者都可以直接以工具形态挂到主 agent；去掉一层串行 LLM / task 转述，事件映射也更简单。`create_agent` 已提供 model↔tools 循环与流式，deadline / stop / usage / 表单 / 票据仍在业务层，不需要自写 StateGraph。order-service 的隔离价值用 eval 验证，保留升级为 LangGraph 子图的路径 | 2026-12-05 落地；`MAIN_AGENT_TOOLS` = search_product_kb + 导购 4 + 政策 1 + ORDER_TOOLS 9 + 表单 2 + 消费报告 + 话术；`create_agent` 不接 checkpointer；`stream(subgraphs=True)` 保持 3 元 chunk，移除 task / subagent 分支；删除 `deepagents` 依赖与四个 subagent 包装；A/B（TTFT / p50/p95 / tokens / 工具选择准确率）待联合环境 |
 | D46 | **测试代码与生产代码彻底分离：`app/` 不含 `_check_*` / 非入口 `__main__`，全部 pytest；历史用例迁 `tests/regression/`，手工联调迁 `scripts/dev/`** | Python 的 `app/` + `tests/` 已等价 Java 的 `src/main` + `src/test`，真正的问题是 51 个 `_check_*`（约 2346 行）和 50 个 `__main__` 块（约 1462 行）内嵌在生产模块里；`app/core/regression.py` 又是第二套 runner，CI 要双跑。做法是机械搬迁：保留原 docstring、事故注释和「空列表 = 通过」契约；测试目录**不镜像 `app/`**，避免目录重构时连带移动测试文件；守卫用例禁止新增内嵌测试。D41/D42 的「双入口、随触达迁移」由本条收口 | 2026-12-05 落地；pytest **230 passed / 30 skipped**，`pytest -m regression` **44 passed / 8 skipped**；删除 `app/core/regression.py`；CI 只跑 pytest；手工块在 `scripts/dev/` |
 | D47 | **单 Agent 下的 `app/agent/` 按运行时角色切分：`api / tools / runtime / memory / context / common / main_agent.py`，不再按「子智能体 / 能力包」划分；`tools/<域>/` 承载工具完整实现，内部不再复制 `api/application/domain/infrastructure` 四层骨架** | D45 去掉 subagent 后，`capabilities/` 只是 `subagents/` 的改名，四个包仍是四套「小应用」骨架；单 agent 下它们只是工具域的实现细节，不是独立应用。顶层按角色切，读者才能从目录直接看出请求链路。工具按业务域包在 `tools/` 下，但不再为每个域复制四层骨架；本轮 ContextVar 单独放 `context/`（有 set/reset 生命周期，不能埋进无状态的 `common/`），跨轮持久状态放 `memory/`，票据身份下沉 `app/core/tool_context.py`，修掉 `app/clients` 反向依赖 agent 的倒挂。测试目录仍不镜像 app（D46） | 2026-12-05 分三增量落地（`faf740a` / `9a529be` / `9fb06cb`）：顶层迁移 → 骨架折叠 + context/common 下沉 → memory/forms/main_agent 拆分；收尾把 `main_agent.py` 提到 `app/agent/` 顶层；`main_agent.py` 1052 → 268 行；pytest **232 passed / 30 skipped**，`-m regression` **44 passed / 8 skipped**；依赖方向 `api → main_agent → runtime → tools → memory`，`context` / `common` 为叶子层 |
-| D48 | **全量框架化：工具 `@tool` + `args_schema`、上下文 `context_schema` / `ToolRuntime`、产物 artifact、流 `astream` + middleware、记忆 checkpointer + `SummarizationMiddleware`、表单 `interrupt()` / resume；保留票据、写确认、Trace 脱敏、暂停/墙钟与 `ToolError` 语义** | 主 agent 目前只用 `create_agent` 的 model↔tools 循环，流消费、上下文、收集器、表单、记忆全是自研等价实现；框架原语在工具契约、恢复、摘要上更成熟，用户明确要求全面配合框架并允许契约变更。D45 的取舍是「控制面不交给框架」，本决策只推翻这一层，不改变「主 agent 唯一嘴」与 Java 写操作红线 | 2026-12-05 启动，Phase 1–7 分阶段落地；Phase 1–3 外部契约不变，Phase 4–7 的 interrupt/resume 与 proto 变更同 ItsMyGo 发布；checkpointer 用现有 `MongoDBSaver`（7 天 TTL + 内存降级），`chat_message` 保留为持久展示投影；评测 `full×3` 为硬门禁 |
+| D48 | **全量框架化：工具 `@tool` + `args_schema`、上下文 `context_schema` / `ToolRuntime`、产物 artifact、流 `astream` + middleware、记忆 checkpointer + `SummarizationMiddleware`、表单 `interrupt()` / resume；保留票据、写确认、Trace 脱敏、暂停/墙钟与 `ToolError` 语义** | 主 agent 目前只用 `create_agent` 的 model↔tools 循环，流消费、上下文、收集器、表单、记忆全是自研等价实现；框架原语在工具契约、恢复、摘要上更成熟，用户明确要求全面配合框架并允许契约变更。D45 的取舍是「控制面不交给框架」，本决策只推翻这一层，不改变「主 agent 唯一嘴」与 Java 写操作红线 | 2026-12-05 启动，Phase 1–7 分阶段落地。Phase 1–3 外部契约不变；Phase 4 接 checkpointer + 摘要；Phase 5 表单在内部改用 `interrupt()` / `Command(resume=...)`，**外部 Converse / FormResult 契约保持不变**（只更新 proto 注释与实现文档），Java 无需新增 RPC；checkpointer 用现有 `MongoDBSaver`（7 天 TTL + 内存降级），`chat_message` 保留为持久展示投影；评测 `full×3` 为硬门禁 |
 
 **三条业务红线**（做任何业务工具 / 子图时都成立）：
 1. LLM / RAG **永远不直接写业务库**——只能「提议动作」，由 Java 校验并执行；

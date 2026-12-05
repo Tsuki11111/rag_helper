@@ -14,12 +14,12 @@ app/
     import_http.py          # 8001 知识库导入
   agent/
     main_agent.py           # 组装（system prompt / MAIN_AGENT_TOOLS / build_main_agent）
-                            # + 路由 run_main_agent（身份 → 内部事件 / 护栏 / 表单 / 问答）
+                            # + 路由 run_main_agent（身份 → 内部事件 / 护栏 / 表单恢复 / 问答）
     api/                    # 对外 HTTP/gRPC 适配（query / grpc / eval / proto）
     middleware/             # LangChain 中间件
       trace.py              #   工具开始/结束 → custom stream（不暴露工具名/参数）
     runtime/                # 一轮执行骨架
-      turn.py               #   _TurnContext / 护栏 / 敏感 / 表单分支 / execute / finalize
+      turn.py               #   _TurnContext / 护栏 / 敏感 / 表单恢复 / execute / finalize
       internal_events.py    #   Java 内部事件（催发货 / 催退款 / 下单确认）
       stream_consumer.py    #   LangGraph 流 → 执行流事件；终稿提取
       stream_buffer.py
@@ -28,11 +28,10 @@ app/
       trace_labels.py       #   执行过程的中文标签（不暴露工具名/参数）
     context/                # 本轮执行上下文
       turn.py               #   TurnContext（LangChain context_schema，只读输入）
-      collectors.py         #   子图结局 / 配图 / 商品卡片 / 表单收集器（ContextVar，待迁 artifact）
+      collectors.py         #   子图结局 / 配图 / 商品卡片收集器（ContextVar，待迁 artifact）
     memory/                 # 跨轮记忆策略（IO 仍在 app/clients）
       session.py            #   历史读写、消息组装
       anchors.py            #   答案锚点（Redis，24h）
-      forms.py              #   表单一次性认领（Redis SET NX）
     common/                 # 无状态契约：无业务、无 IO、无生命周期
       events.py             #   final 事件 / turn result
       tool_errors.py        #   ToolError 分类
@@ -54,7 +53,7 @@ app/
         tools.py / policy_service.py / ports.py
       report.py             #   消费报告
       tone_faq.py           #   话术库检索
-      forms.py              #   表单工具（只下发表单，不办理）
+      forms.py              #   表单工具：interrupt 挂起，恢复后办理
   clients/                  # 外部依赖适配（只做 IO，不依赖业务）
     its_mygo_client.py      # Java 内部接口（共享）
     policy_repository.py    # 政策 Milvus 集合（共享）
@@ -103,8 +102,9 @@ api → main_agent → runtime → tools → memory
   不再为每个域复制 `api/application/domain/infrastructure` 四层目录。
 - **图型域**（`tools/product_kb`）：`graph.py` / `nodes/` 是 LangGraph 直接调用的函数，
   `state.py` / `outcome.py` 是状态与结局；不强行搬 Java 的 getter/setter/Factory。
-- **表单**：下发工具在 `tools/forms.py`，本轮收集器在 `context/collectors.py`，
-  一次性认领在 `memory/forms.py`，回传分发在 `runtime/forms.py`。
+- **表单**：下发工具在 `tools/forms.py`，用 LangGraph `interrupt()` 挂起；
+  恢复分支在 `runtime/turn.py::_run_resume_branch`，挂起状态在 checkpointer，
+  不再有 Redis 认领 / 历史回放（D48 Phase 5）。
 - 服务端口配置在 `app/conf/service_config.py`；注意 `RAG_*_PORT` 是 compose 宿主机映射，
   不是进程内部监听端口。
 
@@ -112,8 +112,8 @@ api → main_agent → runtime → tools → memory
 
 | 层 | 生命周期 | 载体 | 例子 |
 |---|---|---|---|
-| `agent/context/` | 一轮对话，进程内 | `context_schema` + ContextVar | `TurnContext`（只读输入）、子图产物、商品卡、表单收集器 |
-| `agent/memory/` | 跨轮/跨请求 | Mongo / Redis（经 clients） | 会话历史、答案锚点、表单一次性认领 |
+| `agent/context/` | 一轮对话，进程内 | `context_schema` + ContextVar | `TurnContext`（只读输入）、子图产物、商品卡 |
+| `agent/memory/` | 跨轮/跨请求 | Mongo / Redis（经 clients） | 会话历史、答案锚点 |
 | `agent/common/` | 无 | 纯类型/函数 | 事件契约、ToolError |
 | `app/core/*context` | 一次请求/运行，全 app | ContextVar | trace_id、usage 归因、工具票据 |
 

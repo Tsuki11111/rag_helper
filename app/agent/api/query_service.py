@@ -78,7 +78,8 @@ class QueryRequest(BaseModel):
     is_stream: bool = Field(False, description="是否流式返回")
     # 前端「联网」开关。默认 True = 与改动前一致，别让老调用方静默换行为
     enable_web_search: bool = Field(True, description="是否让联网搜索参与本轮检索")
-    # 会话内表单回传（2026-11-07）：{form_id, values}；非空时服务端按 form_type 直接调工具
+    # 会话内表单回传（D48 Phase 5）：{form_id, values}；非空时从表单工具的
+    # interrupt 断点恢复（Command resume），不是普通问答
     form_result: dict = Field(None, description="表单回传：{form_id, values}")
 
 

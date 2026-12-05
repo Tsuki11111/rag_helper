@@ -159,7 +159,8 @@ class AgentServiceServicer(agent_pb2_grpc.AgentServiceServicer):
             context.abort(grpc.StatusCode.INTERNAL, "会话归属校验失败")
         # 客服设置（2026-11-07）：optional 字段未设置时保持旧行为
         enable_web_search, stream_output = read_stream_flags(request)
-        # 表单回传（2026-11-07，方案 A）：{form_id, values}；不传则是普通文本对话
+        # 表单回传（D48 Phase 5）：{form_id, values}；服务端从表单工具的 interrupt
+        # 断点恢复（Command resume）。不传则是普通文本对话。
         form_result = None
         if request.HasField("form_result"):
             form_result = {

@@ -9,7 +9,7 @@
 
 本文件只保留组装与路由：
 - 组装：`main_agent_system_prompt` / `MAIN_AGENT_TOOLS` / `build_main_agent`
-- 路由：`run_main_agent`（身份校验 → 内部事件 / 护栏 / 表单 / 普通问答）
+- 路由：`run_main_agent`（身份校验 → 内部事件 / 护栏 / 表单恢复 / 普通问答）
 执行骨架在 `app/agent/runtime/turn.py`，检索工具在 `app/agent/tools/product_kb/tool.py`。
 
 运行（命令行闭环）：
@@ -34,8 +34,8 @@ from app.agent.runtime.internal_events import _run_internal_event
 from app.agent.runtime.turn import (
     _TurnContext,
     _run_conversation,
-    _run_form_branch,
     _run_guard_branch,
+    _run_resume_branch,
     _run_safety_branch,
 )
 from app.agent.tools.forms import (
@@ -184,8 +184,8 @@ def run_main_agent(session_id: str, message: str, on_event=None,
       （含 RAG 工具）；wall-clock 到点由 `_consume_stream` 中断；`on_usage` 透传累计用量
     - **暂停**：`set_active_run` 登记本轮，`_consume_stream` 每步查停止标记 ——
       与旧检索图同一套 `active/stop` 机制（只认 run_id，见 task_utils）
-    - **会话状态 = `chat_message`**：读 `get_recent_messages` 组装上下文、
-      写「用户消息 + 最终回复」（回复连**配图**一起存档，历史里图注能还原）
+    - **会话状态**：模型上下文由 checkpointer（thread_id=session_id）维护；
+      `chat_message` 仍是持久展示投影（历史 / 审计 / 评测）
     - **运行记录 `query_runs`**：一轮一条，含子图结局 `sub_outcomes`
       （知识盲区等信号的原料，M4-T3）
     - **事件流**：`on_event({"type": "step" | "final" | "error" | "paused", …})`
@@ -193,7 +193,7 @@ def run_main_agent(session_id: str, message: str, on_event=None,
       `final` 事件带结构化配图 `images`（M5）与商品卡 `products`（M11）
 
     具体分支已拆到 `_run_internal_event` / `_run_guard_branch` / `_run_safety_branch` /
-    `_run_form_branch` / `_run_conversation`，本函数只做身份校验与路由。
+    `_run_resume_branch` / `_run_conversation`，本函数只做身份校验与路由。
 
     :param tenant_id: 调用方租户（记账归因；HTTP / gRPC 层从身份取，CLI 不传）
     :param user_id: 平台顾客 ID（gRPC metadata 的 `x-user-id`）—— 归因留位，
@@ -213,8 +213,9 @@ def run_main_agent(session_id: str, message: str, on_event=None,
       只执行对应的动作图（M8：催发货，图内调用 Java 发送工具）。
     :param stream_output: 是否回放主 agent 的 token 级增量（`{"type": "delta"}` 事件）。
       默认 False（与旧行为一致，只推 final）；前端「流式输出」开关打开时为 True。
-    :param form_result: 会话内表单回传 `{form_id, values}`（2026-11-07）。
-      非空时**不跑主 agent、不烧模型**：校验表单 → 按 form_type 直接调工具 → 回复走 final。
+    :param form_result: 会话内表单回传 `{form_id, values}`（D48 Phase 5）。
+      服务端在表单工具的 `interrupt()` 处挂起，这里用 `Command(resume=...)`
+      从检查点继续；没有可恢复的挂起时返回「表单已失效」，不调模型。
     :return: 固定键集的 dict（`events.TURN_RESULT_FIELDS`）：run_id / reply / outcome /
       error / usage_text / usage / images / products / forms / web_only /
       sub_outcomes / grounding。各分支统一由 `events.build_turn_result` 构造，键永远
@@ -258,9 +259,9 @@ def run_main_agent(session_id: str, message: str, on_event=None,
     if safety_reason:
         return _run_safety_branch(ctx, safety_reason)
 
-    # ①'' 表单回传（2026-11-07）：按 form_type **直接调工具**，不跑主 agent、不烧模型。
+    # ①'' 表单回传（D48 Phase 5）：从挂起的 interrupt 恢复，不再直接调工具
     if form_result:
-        return _run_form_branch(ctx, form_result)
+        return _run_resume_branch(ctx, _get_agent(), form_result)
 
     # ② 普通问答
     return _run_conversation(ctx, _get_agent())

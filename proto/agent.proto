@@ -14,16 +14,19 @@ package agent.v1;
 //   x-user-id: <平台顾客 ID>   （Java 注入时先剥离客户端同名值）
 //
 // 与旧草案（java-integration §14）的两处实质变化：
-//   1. Confirm / Resume 消失 —— 产品确认由主 agent 的对话承接，每轮都是新 Converse
+//   1. Confirm RPC 消失 —— 产品写操作确认由 Java 的确认卡片承担；
+//      会话内表单的「恢复」复用 ConverseRequest.form_result（D48 Phase 5）
 //   2. Progress 升级为 Trace —— 主 agent 与全部 subagent 的执行步骤统一为一种事件
 //      （UI 直接渲染成灰色小字）
 
 message ConverseRequest {
   string session_id = 1;   // 空则由服务端生成
   string message = 2;      // 用户消息（自然语言，可能包含订单号等）
-  // 会话内表单回传（2026-11-07，方案 A）：用户提交的结构化字段值。
-  // 服务端按 form_id 校验「本会话最近下发过、未过期、未消费」，并按 form_type 直接调工具；
-  // 不传则是普通文本对话。
+  // 会话内表单回传（D48 Phase 5）：用户提交的结构化字段值。
+  // 服务端在表单工具的 interrupt 处挂起（状态在 checkpointer）；
+  // 带 form_result 的 Converse 用 Command(resume=...) 从断点继续，
+  // form_id 必须是当前挂起表单的 id；没有挂起/已过期/已提交时返回固定失效说明。
+  // 不传则是普通文本对话。外部契约不变，Java 侧无需新增 RPC。
   FormResult form_result = 3;
   // 客服设置（2026-11-07，optional 保留「旧客户端未设置」语义）：
   // enable_web_search 未设置 = true（保持旧行为）；stream 未设置 = false（与旧行为一致：只推 final）

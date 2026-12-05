@@ -14,7 +14,7 @@ import uuid
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.tools import tool
 from langchain.tools import ToolRuntime
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.agent.context import (
     TurnContext,
@@ -241,13 +241,17 @@ def _rag_task(payload: dict, turn_ctx: TurnContext | None = None) -> dict:
 
 
 class _SearchProductKBArgs(BaseModel):
+    # runtime 必须声明进 schema，StructuredTool 才会把框架注入的值透传给函数；
+    # tool_call_schema 会过滤掉它，模型看不到（2026-12-05 修正：之前一直拿到 None）。
+    model_config = ConfigDict(arbitrary_types_allowed=True)
     query: str = Field(
         ..., description="用户原话和已知产品型号一起传入；描述越具体检索越准")
+    runtime: ToolRuntime = Field(default=None, exclude=True)
 
 
 @tool("search_product_kb", args_schema=_SearchProductKBArgs)
 def search_product_kb(query: str,
-                      runtime: ToolRuntime[TurnContext] | None = None) -> str:
+                      runtime: ToolRuntime[TurnContext] = None) -> str:
     """检索产品说明书 / 用户手册，回答怎么用、怎么安装、故障怎么处理、参数是什么。
 
     用户原话和已知产品型号一起传入（例如从订单里拿到的型号），描述越具体检索越准。

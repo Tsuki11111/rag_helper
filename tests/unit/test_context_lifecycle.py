@@ -1,10 +1,8 @@
 """TurnContext 是单轮只读输入；实例之间互不共享；收集器 open/close 成对。"""
 from app.agent.context import (
     TurnContext,
-    add_form,
     add_sub_outcome,
     close_collectors,
-    current_forms,
     open_collectors,
 )
 
@@ -34,13 +32,10 @@ def test_turn_context_defaults_and_isolation():
 def test_collectors_roundtrip():
     collectors = open_collectors()
     add_sub_outcome({"rag_query": "q"})
-    add_form({"form_id": "form_1"})
 
     assert collectors.sub_outcomes == [{"rag_query": "q"}]
-    assert current_forms() == [{"form_id": "form_1"}]
 
     close_collectors(collectors)
-    assert current_forms() == []
 
     # 复位后的写入应被忽略，不能串到下一轮
     add_sub_outcome({"rag_query": "下一轮"})

@@ -1004,6 +1004,15 @@ PatchToolCalls / UnsupportedContent）；主 agent 只保留业务需要的 19 �
 删会话时先 `delete_thread(session_id)`，再按 `query_runs.trace_id` 清旧 run_id 线程。
 `_get_agent` 按 saver kind 缓存：内存版与 Mongo 版切换时重建 agent。
 
+**D48 Phase 5（2026-12-05）**：两个表单工具改 LangGraph `interrupt()`，恢复走
+`Command(resume=...)`；`stream_consumer` 识别 `__interrupt__` 并抛 `FormInterrupted`，
+`_execute_turn` 把 `prompt` / `form` 交给收尾，`_run_resume_branch` 负责校验挂起中断
+与恢复。删除 `runtime/forms.py`、`memory/forms.py` 与 10 分钟表单状态认领、历史回放
+（只保留 300 秒防并发处理锁）；
+外部 Converse / FormResult 契约不变（详见 §5.9）。同时修正 `runtime` 参数注入：
+`ToolRuntime[...] | None` 不会被 LangChain 1.x 识别，改为非 union 注解并声明进
+`args_schema`，`search_product_kb` 的联网开关 / 证据采集因此真正生效。
+
 `search_product_kb` 的契约：
 
 - 入参 `query: str`（用户原话 + 已知型号，越具体越好）；
@@ -1238,41 +1247,52 @@ agent.stream({"messages": messages},
 **会话内表单**：本期只出协议设计（字段 / 回传 / form_id 防重放），见
 [docs/requirements.md](requirements.md) §2.10；**未改 proto**，等 Java 侧一起评审。
 
-### 5.9 会话内表单：下发与回传（2026-11-07）
+### 5.9 会话内表单：下发与恢复（D48 Phase 5，2026-12-05）
 
-**下发**（`app/agent/runtime/forms.py` + 主 agent 工具）：
+**下发**（`app/agent/tools/forms.py`）：
 
-1. 主 agent 的 `request_refund_reason_form(order_no)`（`app/agent/tools/forms.py`）用 `build_form()` 造表单
-   （`form_id=form_<uuid16>`、`meta={"orderNo": …}`、TTL 600s；**原因选项不硬编码**，
-   由 Java 在 SSE 转发时用售后原因接口补全）——放进本轮 ContextVar 收集器
-   （`app/agent/context/collectors.py`；**最多 1 张**，第二张直接丢弃并留日志）；
-   `request_address_edit_form(address_id)` 同架构（`meta={"addressId": …}`，6 个 text 字段）；
-2. `run_main_agent` 在本轮结束时 `merge_forms(current_forms())` → 随 `final` 事件下发
-   （HTTP `forms` / gRPC `FinalEvent.forms`），并**连表单一起存档**到 `chat_message.assistant.forms`；
-3. 工具返回文案明确「表单已下发，**尚未申请退款**」，主 agent 提示词要求本轮到此为止。
+1. 主 agent 的 `request_refund_reason_form(order_no)` / `request_address_edit_form(address_id)`
+   构造表单（`form_id` 由 `thread_id + tool_call_id` 确定性生成、`meta` 服务端填、
+   TTL 600s；退款原因选项仍由 Java 补全），然后调用 LangGraph
+   `interrupt({"type": "form", "prompt": ..., "form": ...})`；
+2. 图在这里挂起，状态写进 checkpointer（thread_id=session_id）。`stream_consumer`
+   在 `updates.__interrupt__` 上抛 `FormInterrupted`，`_execute_turn` 取 payload，
+   `_finalize_turn` 把 `prompt` 当回答、把 `form` 随 `final` 事件下发，并写
+   `chat_message.assistant.forms`；`query_runs.interrupted=True`；
+3. 工具此时**没有返回值**，也没有真正办理业务。
 
-**回传**（`form_result`，不经过模型）：
+**恢复**（`form_result`，`Command(resume=...)`）：
 
-1. HTTP `QueryRequest.form_result` / gRPC `ConverseRequest.form_result` 进入 `run_main_agent`；
-2. `dispatch_form_result(form_id, values, history)`（`app/agent/runtime/forms.py`）从**最近 50 条**历史里找这张表单，
-   校验：存在、未过期（`created_at + expires_in_seconds`）、未被消费
-   （历史里没有 `form_result_for == form_id` 的消息）；一次性认领用
-   `app/agent/memory/forms.py::claim_form`（Redis `SET NX`，TTL 与表单一致），
-   处理失败时 `release_form_claim` 释放；
-3. 按 `form_type` 直接调工具：`refund_reason` → `prepare_refund(orderNo, reason)`；
-   `address_edit` → Java 内部接口 `POST /internal/agent/actions/address` 更新地址；
-   表单值来自用户提交，`meta` 来自服务端（前端不接触）；
-4. 回复走 `final`；成功消费时在 assistant 消息上记 `form_result_for=form_id`
-   （防重复提交）；运行记录 `query_runs.form_result` 留痕。
+1. HTTP `QueryRequest.form_result` / gRPC `ConverseRequest.form_result` 进入
+   `run_main_agent` → `_run_resume_branch`；
+2. 先读 `agent.get_state(thread_id)` 的挂起中断：
+   - 没有挂起 / `form_id` 对不上 / 超过 TTL → `_run_form_unavailable` 固定回复
+     「已失效」，不 resume、不调模型；
+   - 有效 → `agent.stream(Command(resume={"form_id": ..., "values": ...}), ...)`；
+3. 工具从头重跑（LangGraph 中断语义）：`interrupt()` 返回提交值，`_same_form`
+   校验 id 后执行 `prepare_refund` / 地址更新，返回结果文本；模型基于 ToolMessage
+   生成最终回复；
+4. 恢复后中断即被消费（一次性由框架保证，不再用 Redis 保存表单状态）；
+   `_run_resume_branch` 另加一个 **300 秒 Redis 处理锁**，防止两个并发提交同时从
+   同一中断恢复、把 `prepare_refund` 执行两次。assistant 消息记
+   `form_result_for=form_id`，`query_runs.form_result` 留痕。
+
+**普通问题打断挂起表单**：`_run_conversation` 先 `_reset_pending_form`
+（删除该 thread 检查点），下一轮用 `chat_message` 重新播种，避免留下
+「有工具调用、没有工具结果」的悬空消息。
+
+**兼容**：外部契约不变 —— Java 继续在 `FinalEvent.forms` 收表单、在
+`ConverseRequest.form_result` 提交，不需要新 RPC。旧会话 / 检查点过期时返回
+固定失效文案，用户重新发起即可。
 
 **退款原因链**：`prepare_refund(order_no, reason="")` 把 `reason` 透传 Java
 `/internal/agent/actions/refund`，草稿 summary 带回 `refundReason`，确认时原样提交。
 
-**验证**：回归 2 条（下发/回传/过期/重复/缺值、gRPC 映射），全量 76 通过 / 0 失败；
-真实票据端到端（联合栈，Java `0e4a34a` + `c094fdf`）**12/12 通过**：
-refund_reason（选项由 Java 售后字典补全 → 提交生成带原因草稿 → 重复提交被 Java Redis 拦截 →
-历史只读回放）+ address_edit（表单下发 → 直接更新地址）；详见 HANDOFF §3.76。
-
+**验证**：新增 `tests/unit/test_form_interrupt.py`（8 条：稳定 form_id、恢复取值、
+挂起读取、过期判断、真实工具 + 假模型 + InMemorySaver 的挂起/恢复/错误 id）；
+`test_forms_checks` 改为模拟 interrupt 恢复；全量 pytest **242 passed / 30 skipped**，
+-m regression **44 passed / 8 skipped**。旧 Redis 表单状态认领与历史回放路径
+已删除；只保留 300 秒防并发处理锁。
 ---
 
 ### 5.12 客服话术库工具（主 agent 直调，2026-11-08）
@@ -1298,10 +1318,10 @@ refund_reason（选项由 Java 售后字典补全 → 提交生成带原因草�
 
 **目标**：按 Brooks-Lint 评审建议拆掉「一个函数包办一轮对话」与重复契约，不改外部行为。
 
-- **执行入口**（2026-12-05 D47 后）：`app/agent/main_agent.py::run_main_agent` 只保留身份校验、
-  事件出口（step 收集 + on_event）与路由（内部事件 / 输入护栏 / 敏感主题 / 表单回传 / 问答）；
+- **执行入口**（2026-12-05 D47/D48 后）：`app/agent/main_agent.py::run_main_agent` 只保留身份校验、
+  事件出口（step 收集 + on_event）与路由（内部事件 / 输入护栏 / 敏感主题 / 表单恢复 / 问答）；
   执行骨架在 `app/agent/runtime/turn.py`：`_TurnContext` 承载本轮参数，`_run_guard_branch`、
-  `_run_form_branch`、`_run_conversation` 分别处理护栏/表单/普通问答；普通问答再拆
+  `_run_resume_branch`、`_run_conversation` 分别处理护栏/表单/普通问答；普通问答再拆
   `_build_messages` → `_execute_turn`（ContextVar、预算、流消费）→ `_finalize_turn`
   （对账、存档、final、`query_runs`）；内部事件在 `runtime/internal_events.py`。
 - **流式增量**：`app/agent/runtime/stream_buffer.py::DeltaBuffer` 按消息 id 缓冲，工具轮次整条丢弃，
@@ -2486,9 +2506,10 @@ optional 是有意的：旧 Java 客户端不发这两个字段时，服务端�
   导入完成、文档撤回后 `INCR`。重排缓存键、BM25 缓存项、产品目录缓存项都带版本，
   版本变化即 miss。Redis 不可用时版本按 0 处理，缓存退回 TTL 过期。
 - **检索缓存保护**：空结果与重排降级结果不写缓存；缓存键包含 `enable_web_search`。
-- **表单一次性**（`forms.py` / `main_agent.py`）：`SET NX` 原子认领
-  `rag:form-claim:<form_id>`；工具失败或异常释放，用户可重试；只有
-  `ok=True and kind=dispatched` 才写 `form_result_for` 消费表单。
+- **表单一次性（历史）**：批次 6 曾用 Redis `SET NX` 认领 `rag:form-claim:<form_id>`；
+  D48 Phase 5 起改为 LangGraph `interrupt()` + `Command(resume=...)`，一次性由检查点
+  状态保证，工具失败后需重新发起表单（见 §5.9）。`memory/forms.py` / `runtime/forms.py`
+  已删除。
 - **嵌入重试**：`raise_for_status()` 在 `retry_call` 闭包内执行，429/5xx 才能被
   `error_policy` 分类为 `RETRYABLE` 并退避重试。
 - **计价表**：`MODEL_PRICE_ALIASES` 为现行嵌入/重排/视觉模型借用同档价格，

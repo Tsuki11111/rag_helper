@@ -12,7 +12,6 @@ from app.agent.common.events import build_turn_result
 from app.agent.context import (
     TurnContext,
     close_collectors,
-    merge_forms,
     open_collectors,
 )
 from app.agent.memory.anchors import load_prior_answer, save_prior_answer
@@ -23,17 +22,23 @@ from app.agent.runtime.answer_reconcile import (
     _reconcile_reply_images,
     _reconcile_reply_products,
 )
-from app.agent.runtime.forms import dispatch_form_result
 from app.agent.runtime.grounding import ground_reply
 from app.agent.runtime.stream_consumer import (
+    FormInterrupted as _FormInterrupted,
     PausedByUser as _PausedByUser,
     consume_stream as _consume_stream,
     last_reply as _last_reply,
 )
 from app.agent.runtime.trace_labels import TRACE_MAIN_AGENT as _TRACE_MAIN_AGENT
+from app.agent.tools.forms import FORM_TTL_SECONDS
 from app.agent.tools.product_kb.product_resolver import resolve_product
-from app.clients.mongo_history_clients import get_recent_messages
 from app.clients.mongo_run_clients import save_query_run
+from app.clients.redis_clients import (
+    REDIS_DOWN_ERRORS,
+    TaskStoreUnavailable,
+    get_redis,
+    note_store_failure,
+)
 from app.conf.budget_config import budget_config
 from app.conf.minio_config import normalize_image_url
 from app.core.input_guard import INPUT_GUARD_ANSWER
@@ -66,6 +71,8 @@ class _TurnContext:
     tool_ticket: str = ""
     stream_output: bool = False
     trace_events: list = field(default_factory=list)
+    # 本轮恢复的是哪张表单（提交轮用；写进 assistant 消息，历史可标「已消费」）
+    resume_form_id: str = ""
 
 
 def _run_guard_branch(ctx: _TurnContext, guard_reason: str) -> dict:
@@ -107,43 +114,144 @@ def _run_safety_branch(ctx: _TurnContext, reason: str) -> dict:
         outcome="rejected", run_id=ctx.run_id, reply=SENSITIVE_REFUSAL_ANSWER)
 
 
-def _run_form_branch(ctx: _TurnContext, form_result: dict) -> dict:
-    """表单回传：按 form_type 直接调工具，不跑主 agent、不烧模型。"""
-    fid = str((form_result or {}).get("form_id") or "").strip()
-    values = (form_result or {}).get("values") or {}
-    history_raw = get_recent_messages(ctx.session_id, limit=50, user_id=ctx.user_id)
-    # 表单回传也要走 Java 工具回调（prepare_refund / 改地址），票据必须先进 ContextVar
-    tool_token = set_tool_context(ctx.tool_ticket, ctx.user_id)
-    try:
-        dispatch = dispatch_form_result(fid, values, history_raw)
-    finally:
-        reset_tool_context(tool_token)
-    reply = dispatch.get("answer") or "表单处理失败，请重新发起一次。"
-    kind = dispatch.get("kind") or "invalid"
-    ok = bool(dispatch.get("ok"))
-    # 只有工具真正成功才消费表单；失败时保留，用户可原样重新提交
-    consumed = fid if ok and kind == "dispatched" else ""
+def _run_form_unavailable(ctx: _TurnContext, fid: str, answer: str,
+                          kind: str) -> dict:
+    """表单回传时没有可恢复的挂起（已提交 / 过期 / 对不上）：固定回复、不调模型。"""
     user_text = (ctx.message or "").strip() or "（提交表单）"
+    trace = [{"kind": "form", "agent": _TRACE_MAIN_AGENT, "detail": "整理表单信息"}]
     ctx.emit({"type": "step", "kind": "form", "agent": _TRACE_MAIN_AGENT,
               "detail": "整理表单信息"})
     safe_save(ctx.session_id, "user", user_text, user_id=ctx.user_id,
                tenant_id=ctx.tenant_id)
-    safe_save(ctx.session_id, "assistant", reply,
-               trace=[{"kind": "form", "agent": _TRACE_MAIN_AGENT,
-                       "detail": "整理表单信息"}],
-               form_result_for=consumed,
-               user_id=ctx.user_id, tenant_id=ctx.tenant_id)
-    ctx.emit({"type": "final", "text": reply, "images": [], "products": [], "forms": []})
+    safe_save(ctx.session_id, "assistant", answer, trace=trace,
+               form_result_for=fid or "", user_id=ctx.user_id,
+               tenant_id=ctx.tenant_id)
+    ctx.emit({"type": "final", "text": answer, "images": [], "products": [], "forms": []})
     save_query_run({
         "trace_id": ctx.run_id, "segment": "start", "session_id": ctx.session_id,
         "tenant_id": ctx.tenant_id or "", "question": user_text,
-        "outcome": "answered" if ok else "error",
-        "answer_chars": len(reply), "form_result": {"form_id": fid, "kind": kind},
-        "sub_outcomes": [], "done_list": [],
-        "degraded_list": [] if ok else [f"form:{kind}"],
+        "outcome": "error", "answer_chars": len(answer),
+        "form_result": {"form_id": fid, "kind": kind},
+        "sub_outcomes": [], "done_list": [], "degraded_list": [f"form:{kind}"],
         "ts": time.time(),
     })
-    return build_turn_result(outcome="answered", run_id=ctx.run_id, reply=reply)
+    return build_turn_result(outcome="answered", run_id=ctx.run_id, reply=answer)
+
+
+def _pending_form(agent, session_id: str):
+    """读 checkpointer 里挂起的表单中断；没有 / 读失败返回 None。"""
+    if not _has_checkpointer(agent):
+        return None
+    try:
+        state = agent.get_state({"configurable": {"thread_id": session_id}})
+    except Exception as e:
+        logger.warning(f"[{NODE_NAME}] 读取挂起表单失败（按无表单处理）：{e}")
+        return None
+    for item in getattr(state, "interrupts", ()) or ():
+        value = getattr(item, "value", None)
+        if isinstance(value, dict) and isinstance(value.get("form"), dict):
+            return value
+    return None
+
+
+def _form_expired(form: dict) -> bool:
+    """表单是否超过有效期（created_at 取首次下发时存进检查点的值）。"""
+    created_at = int(form.get("created_at") or 0)
+    ttl = int(form.get("expires_in_seconds") or FORM_TTL_SECONDS)
+    return bool(created_at) and time.time() - created_at > ttl
+
+
+# 同一张表单只允许一个提交在跑：框架不提供同一 thread 的并发恢复互斥，
+# 两个并发的 form_result 会都读到挂起中断、各执行一次 prepare_refund。
+# 300 秒覆盖一轮墙钟预算 + 收尾余量；成功/失败都靠 TTL 回收，不主动续期。
+FORM_RESUME_LOCK_SECONDS = 300
+
+
+def _claim_form_resume(form_id: str) -> bool:
+    """Redis `SET NX` 抢占表单处理权；Redis 不可用时放行（与旧认领同口径）。"""
+    try:
+        return bool(get_redis().set(
+            f"rag:form-resume:{form_id}", "1", nx=True, ex=FORM_RESUME_LOCK_SECONDS))
+    except TaskStoreUnavailable:
+        return True
+    except REDIS_DOWN_ERRORS as e:
+        note_store_failure(e)
+        return True
+    except Exception as e:
+        logger.warning(f"[{NODE_NAME}] 表单处理锁失败，按放行处理：{type(e).__name__}: {e}")
+        return True
+
+
+def _release_form_resume(form_id: str) -> None:
+    """恢复轮在中断被消费前就失败时释放，让用户可以重试。"""
+    try:
+        get_redis().delete(f"rag:form-resume:{form_id}")
+    except (TaskStoreUnavailable, *REDIS_DOWN_ERRORS):
+        pass
+    except Exception as e:
+        logger.warning(f"[{NODE_NAME}] 表单处理锁释放失败：{type(e).__name__}: {e}")
+
+
+def _discard_pending(agent, session_id: str) -> None:
+    """删掉会话线程，放弃挂起的表单中断（下一轮会用 chat_message 重新播种）。"""
+    saver = getattr(agent, "checkpointer", None)
+    if saver is None:
+        return
+    try:
+        saver.delete_thread(session_id)
+    except Exception as e:
+        logger.warning(f"[{NODE_NAME}] 放弃挂起表单失败（忽略）：{e}")
+
+
+def _reset_pending_form(agent, session_id: str) -> None:
+    """用户改问其他问题时，先清掉挂起的表单，避免悬空的工具调用污染状态。"""
+    if _pending_form(agent, session_id) is not None:
+        logger.info(f"[{NODE_NAME}] 会话 {session_id} 有未完成的表单，用户改问其他问题，"
+                    f"放弃挂起的中断")
+        _discard_pending(agent, session_id)
+
+
+def _run_resume_branch(ctx: _TurnContext, agent, form_result: dict) -> dict:
+    """表单回传：校验挂起的中断 → `Command(resume=...)` 从断点继续。
+
+    与旧实现的区别：不再按历史回放找表单、不再用 Redis 保存表单状态；一次性语义由
+    LangGraph 的中断本身保证（恢复后中断即被消费）。只保留一个 300 秒的 Redis
+    处理锁，防止两个并发提交同时从同一个中断恢复、把 prepare_refund 执行两次。
+    校验失败时不 resume，避免把用户填错/过期的表单当成一次有效提交。
+    """
+    fid = str((form_result or {}).get("form_id") or "").strip()
+    values = (form_result or {}).get("values") or {}
+    expired_answer = "这张表单已经失效或提交过了，请重新告诉我要办理的业务。"
+    pending = _pending_form(agent, ctx.session_id)
+    if pending is None:
+        return _run_form_unavailable(ctx, fid, expired_answer, "expired")
+    form = pending.get("form") or {}
+    if str(form.get("form_id") or "") != fid:
+        # 不 resume：用户可能提交的是旧表单，挂起的新表单还要保留
+        return _run_form_unavailable(ctx, fid, expired_answer, "expired")
+    if _form_expired(form):
+        _discard_pending(agent, ctx.session_id)
+        return _run_form_unavailable(
+            ctx, fid, "这张表单已经过期了，请重新告诉我要办理的业务。", "expired")
+    messages = build_messages(ctx.session_id, ctx.user_id, ctx.message)
+    if not _claim_form_resume(fid):
+        return _run_form_unavailable(
+            ctx, fid, "这张表单正在处理或已经提交过了，请勿重复提交。", "duplicate")
+    user_text = (ctx.message or "").strip() or "（提交表单）"
+    safe_save(ctx.session_id, "user", user_text, user_id=ctx.user_id,
+               tenant_id=ctx.tenant_id)
+    ctx.resume_form_id = fid
+    t0 = time.time()
+    try:
+        turn = _execute_turn(ctx, messages, t0, agent,
+                             resume={"form_id": fid, "values": values})
+    except Exception:
+        _release_form_resume(fid)
+        raise
+    # 中断还没被消费就失败了（例如预算/序列化错误）：释放锁，让用户可以重试
+    if turn.get("outcome") == "error" and _pending_form(agent, ctx.session_id) is not None:
+        _release_form_resume(fid)
+    return _finalize_turn(ctx, turn)
 
 
 def _find_history_product(messages: list) -> dict:
@@ -264,23 +372,28 @@ def _reply_since(messages: list, question: str) -> int:
     return 0
 
 
-def _execute_turn(ctx: _TurnContext, messages: list, t0: float, agent) -> dict:
-    """跑一轮主 agent：暂停登记、子图收集器、整轮归因/预算、流消费。"""
+def _execute_turn(ctx: _TurnContext, messages: list, t0: float, agent,
+                  resume: dict = None) -> dict:
+    """跑一轮主 agent：暂停登记、子图收集器、整轮归因/预算、流消费。
+
+    `resume` 非空时走 `Command(resume=...)`（表单提交轮），不再送消息输入。
+    """
     reply, error_msg, outcome = "", "", "answered"
+    interrupted: dict = {}
     fact_ledger = [{"tool": "user", "content": ctx.message or ""}]
     grounding_meta: dict = {}
-    collected_forms: list = []   # 本轮下发的表单：必须在 finally 复位收集器**之前**取走
     collectors = open_collectors()
     turn_context = TurnContext(
         enable_web_search=ctx.enable_web_search,
-        user_question=ctx.message or "",
+        user_question=ctx.message or ("（提交表单）" if resume is not None else ""),
         # 上一轮产品主体：从真实会话历史解析，供续问补主体（纯中文名也覆盖）
         history_product=_find_history_product(messages),
         # 重复提问：取同一会话内该问题的**首次**回答做一致性参考（没有则为空）
         prior_answer=load_prior_answer(ctx.session_id, ctx.message or ""),
         capture_evidence=ctx.capture_evidence,
     )
-    input_messages = _prepare_agent_input(agent, ctx.session_id, messages)
+    input_messages = [] if resume is not None else _prepare_agent_input(
+        agent, ctx.session_id, messages)
     tool_token = set_tool_context(ctx.tool_ticket, ctx.user_id)
     set_active_run(ctx.session_id, ctx.run_id)
     try:
@@ -299,7 +412,8 @@ def _execute_turn(ctx: _TurnContext, messages: list, t0: float, agent) -> dict:
                     stream_output=ctx.stream_output,
                     context=turn_context,
                     thread_id=ctx.session_id,
-                    fact_ledger=fact_ledger)
+                    fact_ledger=fact_ledger,
+                    resume=resume)
                 reply = _last_reply(final_messages,
                                     since=_reply_since(final_messages, ctx.message))
                 if not reply:
@@ -316,8 +430,12 @@ def _execute_turn(ctx: _TurnContext, messages: list, t0: float, agent) -> dict:
                             f"[{NODE_NAME}] 终稿接地校验异常（保留原文）："
                             f"{type(e).__name__}: {e}")
                         grounding_meta = {"error": f"{type(e).__name__}: {e}"}
-                # 表单收集器在这里取走（下面 finally 会复位 ContextVar，复位后就读不到了）
-                collected_forms = merge_forms(collectors.forms)
+            except _FormInterrupted as e:
+                # 表单工具在 interrupt 处挂起：本轮先结束，等用户提交后 resume
+                interrupted = e.payload
+                logger.info(
+                    f"[{NODE_NAME}] 表单已下发，等待用户提交"
+                    f"（form={e.payload['form'].get('form_id')}）")
             except _PausedByUser:
                 outcome = "paused"
                 logger.info(f"[{NODE_NAME}] 本轮被用户暂停（run={ctx.run_id}）")
@@ -331,9 +449,9 @@ def _execute_turn(ctx: _TurnContext, messages: list, t0: float, agent) -> dict:
         reset_tool_context(tool_token)
         close_collectors(collectors)
     return {"reply": reply, "outcome": outcome, "error_msg": error_msg,
-            "forms": collected_forms, "sub_outcomes": collectors.sub_outcomes,
+            "forms": [], "sub_outcomes": collectors.sub_outcomes,
             "sub_images": collectors.sub_images, "sub_products": collectors.product_cards,
-            "acc": acc, "grounding": grounding_meta}
+            "acc": acc, "grounding": grounding_meta, "interrupted": interrupted}
 
 
 def _finalize_turn(ctx: _TurnContext, turn: dict) -> dict:
@@ -362,7 +480,12 @@ def _finalize_turn(ctx: _TurnContext, turn: dict) -> dict:
         for img in _merge_sub_images(turn["sub_images"]) if isinstance(img, dict)
     ]
     products = _reconcile_reply_products(reply, _merge_products(turn["sub_products"]))
-    forms = turn["forms"]
+    forms = turn.get("forms") or []
+    interrupted = turn.get("interrupted") or {}
+    if interrupted:
+        # 表单挂起：本轮没有模型终稿，用工具给的提示语作为回答
+        reply = str(interrupted.get("prompt") or "请填写下方表单。")
+        forms = [interrupted["form"]]
     web_only = any(bool(o.get("web_only")) for o in sub_outcomes if isinstance(o, dict))
     topk_ids, topk_local, topk_web, topk_total = _aggregate_sub_evidence(sub_outcomes)
     # 转述对账（2026-10-14）：检索侧对齐还不够，主 agent 改写句子时会漏掉部分
@@ -382,10 +505,12 @@ def _finalize_turn(ctx: _TurnContext, turn: dict) -> dict:
             # 回复连配图、商品卡、表单与**执行流**一起存档：重开历史能还原答案与过程（M5.1）
             safe_save(ctx.session_id, "assistant", reply, images=images, products=products,
                        forms=forms, trace=ctx.trace_events,
+                       # 表单提交轮：恢复后中断即被消费，历史里标记这张表单已用过
+                       form_result_for=ctx.resume_form_id,
                        user_id=ctx.user_id, tenant_id=ctx.tenant_id)
             # 首次回答写入锚点（SETNX：后续轮次只读不覆盖），
             # 同一问题再问时用它核对口径，避免多轮滚动传答案造成的漂移
-            if outcome == "answered":
+            if outcome == "answered" and not interrupted:
                 save_prior_answer(ctx.session_id, ctx.message or "", reply)
         ctx.emit({"type": "final", "text": reply, "images": images,
                   "products": products, "forms": forms, "web_only": web_only})
@@ -401,6 +526,8 @@ def _finalize_turn(ctx: _TurnContext, turn: dict) -> dict:
         "topk_chunk_ids": topk_ids,
         "sub_outcomes": _strip_sub_outcome_evidence(sub_outcomes),
         "grounding": grounding,
+        # 表单挂起轮：等用户提交后从检查点恢复（内部字段，报表可据此筛掉）
+        "interrupted": bool(interrupted),
         "done_list": [], "degraded_list": [],
         "usage": acc.summary(), "ts": time.time(),
     })
@@ -413,6 +540,9 @@ def _finalize_turn(ctx: _TurnContext, turn: dict) -> dict:
 
 def _run_conversation(ctx: _TurnContext, agent) -> dict:
     """普通问答路径：读历史 → 落用户消息 → 跑主 agent → 收尾。"""
+    # 用户改问其他问题（不是提交表单）时，先放弃挂起的表单中断：
+    # 否则检查点里会留下「有工具调用、没有工具结果」的悬空消息，污染后续轮次。
+    _reset_pending_form(agent, ctx.session_id)
     messages = build_messages(ctx.session_id, ctx.user_id, ctx.message)
     # 用户消息先落库（哪怕这轮随后失败，历史里也看得见问了什么）
     safe_save(ctx.session_id, "user", ctx.message, user_id=ctx.user_id,

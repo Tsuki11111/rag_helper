@@ -132,7 +132,7 @@ PDF/MD
 - 主 Agent 用 **LangChain `create_agent`**（底层编译成 LangGraph）实现，是唯一对用户说话的出口；所有能力都是工具，**不再有 subagent**。
 - `search_product_kb` 包住编译好的检索图（`get_retrieval_app()`，不接 checkpointer），返回紧凑答案；配图经结构化侧通道进入 final 与历史存档。
 - 导购 4 个、政策 1 个、订单 9 个、表单 2 个、消费报告、话术直接挂 `MAIN_AGENT_TOOLS`；订单工具只 prepare，Java 确认执行。
-- 主 Agent 不接 checkpointer，跨轮靠 Mongo 最近 10 条历史；deadline、停止、usage、票据仍在业务层。
+- 主 Agent 接 checkpointer（`thread_id=session_id`），模型上下文由检查点 + `SummarizationMiddleware` 维护；`chat_message` 仍是持久展示 / 审计投影。deadline、停止、usage、票据仍在业务层。
 
 ### 5. 一轮 `Converse` 的生命周期
 
@@ -145,7 +145,8 @@ Java ──gRPC Converse(message, session_id)──> Agent
   3. 输入护栏：去空白/零宽字符，匹配伪造 role、特殊 token、套 prompt 等；
      命中直接拒答，不烧模型调用
   4. usage_context：trace_id = run_id，整轮墙钟/ token 预算开始计时
-  5. 读最近 10 条 chat_message（按 user_id 过滤）→ 组装主 Agent 入参
+  5. 读最近 10 条 chat_message（按 user_id 过滤）：首次接入用于播种检查点，
+     终稿接地也读它；模型上下文由 checkpointer 维护，本轮只送用户原话
   6. `create_agent` 循环：主 Agent 决策 → 调工具（search_product_kb / 导购 / 政策 / 订单 / 表单）
      - 工具经 X-Agent-Ticket 回调 Java /internal/agent/**
      - 查询类可有限重试；执行类只 prepare、不重试
@@ -153,14 +154,15 @@ Java ──gRPC Converse(message, session_id)──> Agent
   8. 收尾：写 chat_message、query_runs、llm_usage；停止标记按 run_id 清理
 ```
 
-表单回传和内部事件走**短路分支**：`form_result` 直接调工具（不经过模型猜参数），`internal_event` 直接执行对应动作图，不重新跑一轮对话。
+表单回传和内部事件走**短路分支**：`form_result` 从表单工具的 `interrupt()` 断点恢复
+（`Command(resume=...)`，不经过模型猜参数），`internal_event` 直接执行对应动作图，不重新跑一轮对话。
 
 ### 6. 状态与存储
 
 | 存储 | 存什么 | 关键约束 |
 |---|---|---|
 | Milvus | `kb_chunks`、`kb_item_names`、`kb_platform_policy`、`kb_tone_faq` | 切片主键 `chunk_key`（稳定业务键）+ `item_name` 标量过滤；按 `file_title` 幂等清理；切片集合只存被读取的 12 个字段 |
-| MongoDB | `chat_session`、`chat_message`、`query_runs`、`llm_usage`、LangGraph 检查点 | 检查点 TTL 7 天，`thread_id=run_id`；主 Agent 跨轮状态靠历史，不靠 checkpointer |
+| MongoDB | `chat_session`、`chat_message`、`query_runs`、`llm_usage`、LangGraph 检查点 | 检查点 TTL 7 天；主 Agent `thread_id=session_id`，导入图 `thread_id=run_id`；`chat_message` 仍是持久展示投影 |
 | Redis | 任务进度、`active` / `stop` 标记、工具票据 | 默认 TTL 86400；停止标记按 run_id 隔离；不可用时降级进程内存 |
 | MinIO | 原始文件、知识库图片 | 桶名 `rag-helper-*`；图片 URL 由 `RAG_MINIO_PUBLIC_ENDPOINT` 控制 |
 | Neo4j | 可选知识图谱 | 默认关闭；关闭是配置跳过，不是降级故障 |
@@ -198,7 +200,7 @@ Java ──gRPC Converse(message, session_id)──> Agent
 主循环用 LangChain 1.x 的 `create_agent`（底层编译成 LangGraph），不再引入 deepagents：
 
 - **一个对用户说话的 agent + 一组工具**：`search_product_kb` 包住现成的检索图，订单 9 个工具、导购 4 个、政策 1 个、表单/报告/话术都直接挂 `MAIN_AGENT_TOOLS`；少一层 `task` 子 agent 和一次串行 LLM。
-- **框架只负责工具循环**：`create_agent` 提供 model↔tools 循环、流式与递归上限；deadline、停止标记、usage 记账、表单、票据、Mongo 历史、SSE 映射仍在 `run_main_agent`，控制面不交出去。
+- **框架承担可承担的**：`create_agent` 负责 model↔tools 循环、上下文注入、检查点 / 摘要、工具执行流与表单中断；deadline、停止标记、usage 记账、票据、Trace 脱敏、SSE 映射仍在业务层（D48）。
 - **检索图资产原样复用**：`search_product_kb` 调 `_rag_task` → `get_retrieval_app()`（不接 checkpointer），返回紧凑答案；配图经 `_SUB_IMAGES` 侧通道进入 final 与存档。
 - **order-service 先工具组**：9 个读 / prepare 工具直接挂主 agent，写操作仍只 prepare、Java 确认执行；如果 eval 证明隔离有价值，再升级成 LangGraph 子图 + `task` 工具（D45）。
 - **依赖更少**：删掉 deepagents 及其自带的文件工具 / 摘要 / 兜底子 agent；主 agent 只保留业务需要的工具，能力面更可控。
@@ -216,7 +218,7 @@ Java ──gRPC Converse(message, session_id)──> Agent
 | **AI 导购** | 先读用户画像（常买品类/品牌/价格带，冷启动跳过），再按关键词 / 分类 / 价格搜在售商品（价格、库存、销量、评分、店铺、SKU），关键词不足自动语义检索；商品卡随回复与历史返回，按最终回复实际引用裁剪，并按正文商品顺序穿插。 |
 | **订单与物流查询** | 查当前登录用户**自己的**真实订单与物流（订单号 / 状态 / 商品 / 金额 / 物流状态与预计送达）；票据由 Java 每轮签发，不暴露收货人、电话、地址等 PII。 |
 | **下单 / 退款 / 催办草稿** | 准备下单、退款申请、催发货、催退款草稿；**只 prepare 不执行**，用户必须在聊天确认卡片点确认；支持多单批量草稿（一次 ≤10 单、逐张确认）；动作前预检（在售 / SKU / 库存 / 地址 / 订单状态），不通过就不创建草稿。工具失败区分「未授权 / 暂时故障 / 业务拒绝」，只读调用有限重试、写操作不重试。 |
-| **会话内表单** | 退款原因、修改收货地址以结构化表单下发；`formResult` 随下一轮回传后服务端**直接调工具**（不猜参数），`form_id` 双端一次性消费、过期拒收；历史里的表单只读。 |
+| **会话内表单** | 退款原因、修改收货地址以结构化表单下发；`formResult` 随下一轮回传后从表单工具的 `interrupt()` 断点恢复（不猜参数），`form_id` 一次性消费、过期拒收；历史里的表单只读。 |
 | **安全与合规** | 敏感主题在主 agent 入口直接返回固定拒答并记 `rejected`，**不派发 RAG、不调主模型**；输入注入仍走 `blocked`，两者语义分开。管理端写接口仅 admin 可调，HTTP 会话按 `user_id` 做归属，上传文件名/撤回 `file_title` 做路径校验。 |
 | **客服设置** | 客服面板右上角设置：**联网搜索 / 流式输出**两个开关，按用户持久化；流式为真增量（token 级 `delta`），关闭时只推整段 final。 |
 | **个人消费报告** | 按月/按年汇总已支付订单、实付/退款/净支出、优惠与均价，以及品类/店铺/商品 Top3 和月度趋势；平台有独立页面（`/user/report`），也可在客服对话里让智能体直接摘要。 |

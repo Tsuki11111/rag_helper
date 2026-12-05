@@ -993,23 +993,28 @@ CI 起 Milvus 容器（Milvus 集成用例在 CI 自动 SKIP）。
   Trace 仍只暴露中文标签，不暴露工具名/参数/原文；
 - **记忆**：`checkpointer`（`thread_id=session_id`）+ `SummarizationMiddleware` 承担模型上下文；
   `chat_message` 保留为持久展示/审计投影（checkpoint TTL 只有 7 天，不能代替历史存储）；
-- **表单**：工具内 `interrupt()` + `Command(resume=...)` 替代 `form_result` 分支与 Redis 认领；
+- **表单**：工具内 `interrupt()` + `Command(resume=...)` 替代 `form_result` 分支与 Redis 状态认领
+  （保留 300 秒防并发处理锁）；
   **写操作的确认卡片仍由 Java 承担**（资损红线），HITL 只用于字段收集；
 - **接地 / 对账 / usage**：位置迁到 `after_agent` / callback，判据与 sink 逻辑保留；
 - **保留自研**：入口护栏与敏感主题短路、暂停 / 墙钟 / token 预算、`ToolError` 失败语义、
   票据身份链、Trace 脱敏、D43 的失败/缓存语义、检索图内部实现。
 
-**契约变更**：
+**契约变更（2026-12-05 Phase 5 定稿：外部不变）**：
 
-- gRPC：新增 `interrupt` 事件与 resume 入口（`Converse` 增字段或独立 `Resume` RPC，
-  具体在 architecture D48 定稿）；`proto/agent.proto` 与 ItsMyGo 同步；
-- HTTP / SSE：新增 `interrupt` 事件与 `/query/resume`；
-- `chat_message` / `query_runs`：只加不删；读侧对新字段按空值兼容；
-- `run_main_agent` 的 12 键返回保持不变；resume 走独立入口。
+- 表单恢复复用现有 `ConverseRequest.form_result` + `FinalEvent.forms`；
+  **不新增** `interrupt` 事件、`/query/resume` 或 `Resume` RPC —— 内部走
+  `Command(resume=...)`，Java 侧无需改代码；
+- `proto/agent.proto` 只更新注释，字段与 RPC 不变；
+- `chat_message` / `query_runs`：只加不删（新增 `query_runs.interrupted`），读侧按空值兼容；
+- `run_main_agent` 的 12 键返回保持不变；resume 仍走 `form_result` 参数。
+
+**进度（2026-12-05）**：Phase 1–5 已落地（工具 / 上下文 / custom stream /
+checkpointer + 摘要 / 表单 interrupt-resume），外部契约保持不变；Phase 6–7 待做。
 
 **验收**：
 
-- 每个 Phase 独立提交、可回滚；Phase 1–3 外部契约不变，Phase 4–7 的契约变更按文档同步；
+- 每个 Phase 独立提交、可回滚；Phase 1–5 外部契约不变，Phase 6–7 若改契约按文档同步；
 - 每阶段 pytest 全量 + regression 全绿；守卫、compileall、diff-check 通过；
 - 评测 `full × 3` 通过率不低于基线 5%，记录 Recall/MRR/groundedness/成本；
 - 联合栈端到端：普通问答、工具调用、商品卡、表单 interrupt/resume、暂停、删会话、重启恢复；

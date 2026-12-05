@@ -1,4 +1,11 @@
 """pytest 公共夹具：真实依赖探测，缺服务时 SKIP 而不是 FAIL。"""
+import os
+
+# 测试里关掉彩色控制台日志：loguru 的控制台 sink 会按 Windows 控制台编码写字节，
+# pytest 的 fd 捕获按 UTF-8 读回时会解码失败（中文日志尤其容易触发）。
+# 文件 / JSON 日志仍按 .env 配置照常写；只影响测试进程的控制台输出。
+os.environ.setdefault("LOG_CONSOLE_ENABLE", "False")
+
 import pytest
 
 from app.core.dependency_probe import milvus_problem, mongo_problem, redis_problem

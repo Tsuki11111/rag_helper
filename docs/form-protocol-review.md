@@ -4,6 +4,11 @@
 > `proto/agent.proto`，实现待排期。
 > 日期：2026-11-07 ｜ 需求依据：`docs/requirements.md` §2.10 ｜ 契约说明：`docs/architecture.md` §4
 
+> **实现更新（2026-12-05，D48 Phase 5）**：rag_helper 内部已改为 LangGraph
+> `interrupt()` + `Command(resume=...)`，删除了服务端 Redis 认领与历史回放；
+> 本文的**外部契约**（`FormRequest` / `FormResult`、`FinalEvent.forms`、Java 侧
+> 一次性消费）保持不变。当前实现见 HANDOFF §3.150 与 implementation.md §5.9。
+
 ## 1. 背景与目标
 
 现在需要用户补充结构化信息时，agent 只能用自然语言追问（例如「把收货地址 id 发我」），
