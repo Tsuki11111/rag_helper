@@ -5,7 +5,7 @@
 from collections.abc import Callable
 
 from app.agent.common.tool_errors import ToolError, is_failure_text
-from app.agent.tools.order.ports import OrderGateway
+from app.agent.tools.order.interface import OrderGateway
 from app.agent.tools.order.rules import (
     BATCH_LIMIT,
     REFUNDABLE_STATUSES,

@@ -1,5 +1,5 @@
 """订单查询应用服务：参数收敛、调用 Java、格式化。"""
-from app.agent.tools.order.ports import OrderGateway
+from app.agent.tools.order.interface import OrderGateway
 from app.clients.its_mygo_client import call
 
 

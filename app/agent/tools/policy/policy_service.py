@@ -1,5 +1,5 @@
 """政策应用服务：只负责格式化与降级，检索细节在 Repository 端口之后。"""
-from app.agent.tools.policy.ports import (
+from app.agent.tools.policy.interface import (
     DEFAULT_TOP_K,
     PolicyRepositoryPort,
 )

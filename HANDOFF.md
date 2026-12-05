@@ -5441,7 +5441,7 @@ CI 要跑 `pytest` + `python -m app.core.regression` 两步。Python 的 `app/` 
   `context/collectors.py`：子图结局 / 配图 / 商品卡 / 表单收集器；统一 `open_*` / `close_*`，
   工具侧只读。`memory/{session,anchors,forms}.py`：历史、答案锚点、表单一次性认领
   （Redis SET NX）。`common/{events,tool_errors}.py` 只留无状态契约。
-- 四个工具域折叠为 `tools.py` + `*_service.py` + `ports.py` + `*_gateway.py`（图型域保留
+- 四个工具域折叠为 `tools.py` + `*_service.py` + `interface.py` + `*_gateway.py`（图型域保留
   `graph.py/nodes/`）；`report.py` / `tone_faq.py` / `forms.py` 直接挂 `tools/`。
 - 工具票据移到 `app/core/tool_context.py`，`app/clients/its_mygo_client.py` 不再 import agent。
 - 依赖方向：`api → main_agent → runtime → tools → memory`，`context` / `common` 为叶子层。

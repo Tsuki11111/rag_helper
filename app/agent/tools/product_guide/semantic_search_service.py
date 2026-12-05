@@ -2,7 +2,7 @@
 import threading
 import time
 
-from app.agent.tools.product_guide.ports import CatalogGateway, EmbeddingGateway
+from app.agent.tools.product_guide.interface import CatalogGateway, EmbeddingGateway
 from app.conf.order_service_config import order_service_config
 from app.conf.product_guide_config import product_guide_config
 from app.core.logger import logger

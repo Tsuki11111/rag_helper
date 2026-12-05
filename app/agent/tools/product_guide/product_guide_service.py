@@ -4,7 +4,7 @@ from app.agent.tools.product_guide.semantic_search_service import (
     SemanticSearchService,
 )
 from app.agent.tools.product_guide.models import ProductQuery, SortMode
-from app.agent.tools.product_guide.ports import (
+from app.agent.tools.product_guide.interface import (
     CardSink,
     CatalogGateway,
 )

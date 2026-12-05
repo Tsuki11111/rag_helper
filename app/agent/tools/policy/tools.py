@@ -3,7 +3,7 @@ from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
 from app.agent.tools.policy.policy_service import PolicyService
-from app.agent.tools.policy.ports import DEFAULT_TOP_K
+from app.agent.tools.policy.interface import DEFAULT_TOP_K
 from app.clients.policy_repository import (
     COLLECTION_NAME,
     PolicyRepository,

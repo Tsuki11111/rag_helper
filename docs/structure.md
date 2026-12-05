@@ -44,14 +44,14 @@ app/
         state.py / outcome.py / product_resolver.py
       product_guide/        #   导购工具域
         tools.py / product_guide_service.py / semantic_search_service.py
-        ports.py / models.py / formatter.py
+        interface.py / models.py / formatter.py
         catalog_gateway.py / embedding_gateway.py / card_sink.py / profile_tools.py
       order/                #   订单工具域
         tools.py / query.py / actions.py
         order_query_service.py / order_action_service.py
-        graphs/ nodes/ state.py / rules.py / ports.py
+        graphs/ nodes/ state.py / rules.py / interface.py
       policy/               #   平台政策工具域
-        tools.py / policy_service.py / ports.py
+        tools.py / policy_service.py / interface.py
       report.py             #   消费报告
       tone_faq.py           #   话术库检索
       forms.py              #   表单工具：interrupt 挂起，恢复后办理
@@ -99,7 +99,7 @@ api → main_agent → runtime → tools → memory
 
 - **工具域**（`tools/product_guide|order|policy`）：
   `tools.py` 只做模型工具适配（参数收敛、默认值、错误转文案）→
-  业务在 `*_service.py` → 端口在 `ports.py` → 外部实现在 `*_gateway.py` / `app/clients`。
+  业务在 `*_service.py` → 端口在 `interface.py` → 外部实现在 `*_gateway.py` / `app/clients`。
   不再为每个域复制 `api/application/domain/infrastructure` 四层目录。
 - **图型域**（`tools/product_kb`）：`graph.py` / `nodes/` 是 LangGraph 直接调用的函数，
   `state.py` / `outcome.py` 是状态与结局；不强行搬 Java 的 getter/setter/Factory。
@@ -128,7 +128,7 @@ api → main_agent → runtime → tools → memory
 - 模块文件 `snake_case.py`，单数名词；包用复数表示集合（`nodes/`、`clients/`）。
 - 类 `PascalCase`，函数/变量 `snake_case`，常量 `UPPER_SNAKE_CASE`。
 - 图节点统一 `node_<动作>.py`，导出 `node_<动作>(state)`。
-- 工具域的文件名：`tools.py`（模型工具）、`*_service.py`（业务）、`ports.py`（端口）。
+- 工具域的文件名：`tools.py`（模型工具）、`*_service.py`（业务）、`interface.py`（端口）。
 - 一次性脚本 `scripts/<动词>_<对象>.py`，入口 `main()` + `argparse`。
 
 ## 5. 测试
@@ -172,7 +172,7 @@ api → main_agent → runtime → tools → memory
 
 1. `app/core` 与 `app/utils` 仍混有业务/基础设施：`task_utils`、`document_admin`、
    `knowledge_gaps` 需要按 `shared/` / `infrastructure/` / `services/` 再拆。
-2. `tools/product_kb` 还没有 `ports.py` / 独立 gateway，节点直接依赖 Milvus/Redis；
+2. `tools/product_kb` 还没有 `interface.py` / 独立 gateway，节点直接依赖 Milvus/Redis；
    这是图型特例，迁移前先保持现状。
 3. `api/query_service.py` 的会话列表/历史仍直接调 `app/clients`；
    后续统一走 `memory/session.py`，让「读会话」只有一个入口。
