@@ -44,10 +44,11 @@ def _check_delete_session_checkpoints() -> list:
              "ts": time.time()},
         ])
         count = _delete_session_checkpoints(sid)
-        if count != 2:
-            problems.append(f"应删 2 个检查点线程，实为 {count}")
-        if set(fake.deleted) != {"selftest_ckpt_1", "selftest_ckpt_2"}:
-            problems.append(f"删的线程不对（应只删本会话的）：{fake.deleted}")
+        expected = {sid, "selftest_ckpt_1", "selftest_ckpt_2"}
+        if count != len(expected):
+            problems.append(f"应删 {len(expected)} 个检查点线程，实为 {count}")
+        if set(fake.deleted) != expected:
+            problems.append(f"删的线程不对（会话线程 + 本会话旧 run_id）：{fake.deleted}")
         if "selftest_ckpt_other" in fake.deleted:
             problems.append("删到了别的会话的检查点")
 
@@ -57,11 +58,12 @@ def _check_delete_session_checkpoints() -> list:
         resp = asyncio.run(clear_session_history(
             sid, user={"user_id": "selftest_admin", "role": ROLE_ADMIN,
                        "tenant_id": "t_selftest"}))
-        if resp.get("checkpoint_threads_deleted") != 2:
+        if resp.get("checkpoint_threads_deleted") != len(expected):
             problems.append(
                 f"走接口时没有清本会话的检查点：返回 "
-                f"{resp.get('checkpoint_threads_deleted')!r}，应为 2（helper 是不是没被调用？）")
-        elif set(fake.deleted) != {"selftest_ckpt_1", "selftest_ckpt_2"}:
+                f"{resp.get('checkpoint_threads_deleted')!r}，应为 {len(expected)}"
+                "（helper 是不是没被调用？）")
+        elif set(fake.deleted) != expected:
             problems.append(f"走接口时删的线程不对：{fake.deleted}")
     except Exception as e:
         problems.append(f"清检查点路径抛异常：{type(e).__name__}: {e}")

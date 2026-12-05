@@ -221,6 +221,49 @@ def _strip_sub_outcome_evidence(sub_outcomes: list) -> list:
             for item in (sub_outcomes or []) if isinstance(item, dict)]
 
 
+def _has_checkpointer(agent) -> bool:
+    """编译图是否接了 saver（测试里的假 agent 没有该属性）。"""
+    return getattr(agent, "checkpointer", None) is not None
+
+
+def _prepare_agent_input(agent, session_id: str, messages: list) -> list:
+    """本轮真正送给 agent 的消息。
+
+    - 无 checkpointer：整段历史 + 本轮问题（旧行为）；
+    - 有 checkpointer：只送本轮问题，历史由 thread 状态维护；
+      首次接入（或旧会话没有检查点）时用 `chat_message` 最近历史播种一次。
+    """
+    if not _has_checkpointer(agent):
+        return messages
+    config = {"configurable": {"thread_id": session_id}}
+    prior = []
+    try:
+        state = agent.get_state(config)
+        prior = list((getattr(state, "values", None) or {}).get("messages") or [])
+    except Exception as e:
+        logger.warning(f"[{NODE_NAME}] 读取会话检查点失败（按首次接入处理）：{e}")
+    if not prior and len(messages) > 1:
+        try:
+            agent.update_state(config, {"messages": messages[:-1]})
+        except Exception as e:
+            logger.warning(f"[{NODE_NAME}] 播种会话检查点失败（本轮只带问题）：{e}")
+    return [messages[-1]]
+
+
+def _reply_since(messages: list, question: str) -> int:
+    """终稿扫描起点：找到本轮用户原话之后的位置。
+
+    摘要中间件可能压缩历史，不能再用 `len(输入)` 推算；从后往前找最后一条
+    内容等于本轮问题的 HumanMessage。找不到时退回 0（取最后一条 AI 文本）。
+    """
+    target = (question or "").strip()
+    for index in range(len(messages) - 1, -1, -1):
+        message = messages[index]
+        if isinstance(message, HumanMessage) and str(message.content or "").strip() == target:
+            return index + 1
+    return 0
+
+
 def _execute_turn(ctx: _TurnContext, messages: list, t0: float, agent) -> dict:
     """跑一轮主 agent：暂停登记、子图收集器、整轮归因/预算、流消费。"""
     reply, error_msg, outcome = "", "", "answered"
@@ -237,6 +280,7 @@ def _execute_turn(ctx: _TurnContext, messages: list, t0: float, agent) -> dict:
         prior_answer=load_prior_answer(ctx.session_id, ctx.message or ""),
         capture_evidence=ctx.capture_evidence,
     )
+    input_messages = _prepare_agent_input(agent, ctx.session_id, messages)
     tool_token = set_tool_context(ctx.tool_ticket, ctx.user_id)
     set_active_run(ctx.session_id, ctx.run_id)
     try:
@@ -249,13 +293,15 @@ def _execute_turn(ctx: _TurnContext, messages: list, t0: float, agent) -> dict:
                            turn_started_at=t0) as acc:
             try:
                 final_messages = _consume_stream(
-                    agent, messages, ctx.emit,
+                    agent, input_messages, ctx.emit,
                     deadline=t0 + budget_config.query_wall_clock_budget,
                     stop_check=lambda: is_stop_requested(ctx.session_id),
                     stream_output=ctx.stream_output,
                     context=turn_context,
+                    thread_id=ctx.session_id,
                     fact_ledger=fact_ledger)
-                reply = _last_reply(final_messages, since=len(messages))
+                reply = _last_reply(final_messages,
+                                    since=_reply_since(final_messages, ctx.message))
                 if not reply:
                     outcome, error_msg = "error", "主 agent 没有产出回复"
                 # 终稿接地校验：只在这一轮确实有用户可见回复时跑；校验/修复都在

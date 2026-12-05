@@ -994,12 +994,23 @@ PatchToolCalls / UnsupportedContent）；主 agent 只保留业务需要的 19 �
 `stream_consumer` 消费 `custom` 并原样交给 SSE/gRPC。delta 仍保持「结束后补发」，
 真实逐 token 留作开关。
 
+**D48 Phase 4（2026-12-05）**：主 agent 接 checkpointer（`thread_id = session_id`），
+模型上下文改由 LangGraph 线程状态维护；`chat_message` 继续作为**持久展示投影**
+（历史 / 审计 / 评测），两者职责不重叠。`build_main_agent(checkpointer=...)` 在有 saver 时
+挂 `SummarizationMiddleware`（40 条触发、保留 20 条），摘要模型复用主模型配置；
+无 saver 的测试 / 无状态路径不挂。旧会话首次接入（检查点为空）时，用
+`chat_message` 最近历史 `update_state` 播种一次，本轮只送用户原话；
+终稿扫描起点改 `_reply_since`（从后往前找本轮 HumanMessage），不再用输入长度推算。
+删会话时先 `delete_thread(session_id)`，再按 `query_runs.trace_id` 清旧 run_id 线程。
+`_get_agent` 按 saver kind 缓存：内存版与 Mongo 版切换时重建 agent。
+
 `search_product_kb` 的契约：
 
 - 入参 `query: str`（用户原话 + 已知型号，越具体越好）；
 - 内部 `_rag_task({"messages": [HumanMessage(query)]})`，检索图仍是既有资产；
 - 返回紧凑答案字符串；图片由 `_SUB_IMAGES` 收集，`sub_outcomes` 照常透传；
-- 不接 checkpointer；主 agent 不接 saver，跨轮靠 Mongo 历史。
+- 不接 checkpointer：检索图本身无跨轮状态，直接用 `get_retrieval_app()` 的无 saver 编译版；
+  主 agent 的跨轮状态由外层 checkpointer（`thread_id = session_id`）承担。
 
 `_rag_task` 的三个刻意约定：
 
@@ -1018,13 +1029,15 @@ PatchToolCalls / UnsupportedContent）；主 agent 只保留业务需要的 19 �
 
 1. **输入护栏**：`check_user_input`；命中直接拒答，不烧主 agent 模型调用；
 2. **读历史**：`get_recent_messages(session_id, limit=10)`，组装
-   `HumanMessage`/`AIMessage`；读失败自然退化成本轮独立；
+   `HumanMessage`/`AIMessage`；模型上下文由 checkpointer 维护，这份历史只用于
+   首次播种（§5.2 Phase 4）与终稿接地；读失败自然退化成本轮独立；
 2.5. **读答案锚点**：同一会话、同一问题（去空白后完全相同）的**首次回答**存在
    Redis `rag:answer-anchor:v1:<session>:<hash>`（SETNX 写入，TTL 24h）；
    有就透传给子图作一致性参考，没有则为空；
 3. **用户消息先落库**：哪怕本轮随后失败，历史里也看得见问了什么；
 4. **设上下文**：`TurnContext` 随 `agent.stream(context=...)` 注入（联网开关 / 用户原话 /
    历史主体 / 上一轮答案 / 证据采集），工具经 `ToolRuntime` 读取；
+   `thread_id=session_id` 随 `configurable` 传入，决定本轮读写哪条检查点线程；
    子图结局/配图/商品卡/表单仍在 `context/collectors.py` 的 ContextVar；
    ＋ `set_tool_context(tool_ticket, user_id)`（M7，工具回调身份）；
    `set_active_run` 登记暂停令牌；
@@ -1048,13 +1061,23 @@ PatchToolCalls / UnsupportedContent）；主 agent 只保留业务需要的 19 �
 证据为准并说明差异**，不会把新版本写回锚点。锚点按「去空白后完全相同」命中，
 跨会话不共享，宁可少命中也不误匹配。
 
-**为什么状态源是 `chat_message` 而不是 checkpointer**：
+**模型状态与展示投影（D48 Phase 4 起）**：
 
-- 主 agent 没有「中断/恢复」语义，每轮都是新的 `Converse`；
-- 复用现有会话栏与 `/history`，保持**只有一份会话状态**；
-- RAG 已无状态化，子图不需要 saver；
-- 主 agent 接 checkpointer 会与「历史」形成两份状态，正是 evolution-plan §3
-  要避免的「两张嘴打架」。
+- **模型上下文**：LangGraph checkpointer，`thread_id = session_id`。`MongoDBSaver`
+  7 天 TTL；Mongo 不可用时降级 `InMemorySaver`（进程内、重启即丢）。
+- **持久展示**：`chat_message` 仍是会话栏 / `/history` / 评测 / 审计的唯一来源，
+  不受 checkpointer TTL 影响。
+- **旧会话首次接入**：`_prepare_agent_input` 发现检查点为空时，用最近历史
+  `update_state` 播种一次，本轮只送用户原话；已有检查点则不再重复送历史。
+  检查点因 TTL 过期而丢失时，也按同一路径自动重建。
+- **为什么不全删 `chat_message`**：checkpointer 会过期、会因 Mongo 故障降级到内存；
+  展示与审计不能挂在会消失的状态上。反过来，模型上下文需要摘要与压缩，
+  也不该直接读展示记录。
+
+**为什么不再是「两份状态打架」**：两者职责不同 —— checkpointer 是**模型上下文**
+（可摘要、可压缩、按 thread 隔离），`chat_message` 是**展示与审计记录**
+（原样、只追加）。同一轮由 `_finalize_turn` 同时写入，口径不会分叉；
+`chat_message` 也不再参与模型输入（只在首次播种时读一次）。
 
 **工具身份（M7）**：`run_main_agent` 多一个 `tool_ticket` 参数（来源是 gRPC metadata
 `x-agent-tool-ticket`）。它在 worker 线程里 `set_tool_context(ticket, user_id)`，
@@ -1606,9 +1629,13 @@ prompt_tokens / completion_tokens / cache_hit_tokens / latency_ms / cost / ok / 
 
 - `MongoDBSaver(ttl=7天)`；2 秒连接超时 + 60 秒熔断；
 - Mongo 不可用 → `InMemorySaver`，服务照常问答/导入，但中断/续跑失效、重启丢失；
-- RAG 工具 `search_product_kb` **不接 saver**：主 agent 不接 checkpointer，
-  检索图也不需要跨轮恢复，直接用 `get_retrieval_app()` 的无 saver 编译版；
-- 导入图接 saver，thread_id = `import_<task_id>`；启动时扫 `import_` 前缀续跑。
+- 主 agent 接 saver，thread_id = `session_id`；模型上下文与 `SummarizationMiddleware`
+  都依赖它（D48 Phase 4）；`chat_message` 仍是持久展示投影；
+- RAG 工具 `search_product_kb` **不接 saver**：检索图本身无跨轮状态，
+  直接用 `get_retrieval_app()` 的无 saver 编译版；
+- 导入图接 saver，thread_id = `import_<task_id>`；启动时扫 `import_` 前缀续跑；
+- 删会话：`delete_thread(session_id)` + 按 `query_runs.trace_id` 清旧 run_id 线程
+  （见 `_delete_session_checkpoints`）。
 
 ### 7.5 任务状态（Redis）
 

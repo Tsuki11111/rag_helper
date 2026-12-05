@@ -23,7 +23,8 @@ def _text_content(message) -> str:
 
 def consume_stream(agent, messages: list, on_event, deadline: float = None,
                    stop_check=None, stream_output: bool = False,
-                   fact_ledger: list = None, context=None) -> list:
+                   fact_ledger: list = None, context=None,
+                   thread_id: str = None) -> list:
     """
     消费主 agent 的流：每一步映射成事件（step 事件是 M5 灰字 / gRPC Trace 的原料），
     返回最终 messages。两处中断：deadline 到点、stop_check() 为真。
@@ -37,8 +38,12 @@ def consume_stream(agent, messages: list, on_event, deadline: float = None,
     delta_buffer = DeltaBuffer()
     modes = ["updates", "values", "custom"] + (
         ["messages"] if stream_output else [])
+    config = {"recursion_limit": 9999}
+    if thread_id:
+        # 接 checkpointer 后每次调用都必须带 thread_id；无 saver 时该键被忽略。
+        config["configurable"] = {"thread_id": thread_id}
     for chunk in agent.stream({"messages": messages},
-                              config={"recursion_limit": 9999},
+                              config=config,
                               context=context,
                               stream_mode=modes,
                               subgraphs=True):

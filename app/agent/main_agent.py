@@ -20,7 +20,11 @@ import sys
 import uuid
 
 from langchain.agents import create_agent
-from langchain.agents.middleware import ToolCallLimitMiddleware, ToolErrorMiddleware
+from langchain.agents.middleware import (
+    SummarizationMiddleware,
+    ToolCallLimitMiddleware,
+    ToolErrorMiddleware,
+)
 from langchain.agents.middleware.types import ToolCallRequest
 
 from app.agent.context import TurnContext
@@ -44,6 +48,7 @@ from app.agent.tools.product_guide.tools import PRODUCT_GUIDE_TOOLS
 from app.agent.tools.product_kb.tool import search_product_kb
 from app.agent.tools.report import get_consumption_report
 from app.agent.tools.tone_faq import search_tone_faq
+from app.clients.mongo_checkpoint_clients import get_checkpointer
 from app.clients.mongo_history_clients import ensure_session_owner
 from app.conf.lm_config import lm_config
 from app.core.input_guard import check_user_input
@@ -96,17 +101,44 @@ MAIN_AGENT_TOOLS = [
 ]
 
 
-def build_main_agent():
+# 摘要触发：消息数达到 40 时压缩，保留最近 20 条。DeepSeek 上下文够大，
+# 但客服会话可能很长；用消息数而不是 token 数，避免额外计数调用。
+SUMMARY_TRIGGER_MESSAGES = 40
+SUMMARY_KEEP_MESSAGES = 20
+
+
+def build_main_agent(checkpointer=None):
     """组装主 agent（LangChain create_agent）。
 
     model 用带记账 callback 的 DeepSeek 官方 API 客户端 —— 主 agent 调用也入账。
     走独立端点（不是百炼）：工具选择可靠性是这层的命门，qwen-plus 在同一提示词下
     会随机跳过检索（HANDOFF §3.44）；改用 deepseek-v4.1-flash 直连官方 API。
+
+    `checkpointer` 由 `_get_agent()` 从 `get_checkpointer()` 取；测试可不传，
+    此时不接 saver、也不加摘要中间件（保持无状态）。
     """
     if not lm_config.main_agent_api_key:
         raise RuntimeError(
             "主 agent 配置缺失：请在 .env 里配置 DEEPSEEK_API_KEY（DeepSeek 官方 API 密钥）——"
             "主 agent 走官方直连，与百炼的 OPENAI_API_KEY 是两把钥匙")
+
+    middleware = [
+        ToolCallLimitMiddleware(run_limit=MAIN_AGENT_TOOL_CALL_LIMIT),
+        ToolErrorMiddleware(on_error=_on_tool_error),
+        # 工具开始/结束写成 custom stream，替代 stream_consumer 的 updates 推断
+        TraceToolMiddleware(),
+    ]
+    if checkpointer is not None:
+        # 框架负责长会话压缩；摘要调用也走带记账 callback 的客户端，进 llm_usage。
+        middleware.insert(0, SummarizationMiddleware(
+            model=get_llm_client(lm_config.main_agent_model,
+                                 base_url=lm_config.main_agent_base_url,
+                                 api_key=lm_config.main_agent_api_key,
+                                 retry_transient=True),
+            trigger=("messages", SUMMARY_TRIGGER_MESSAGES),
+            keep=("messages", SUMMARY_KEEP_MESSAGES),
+        ))
+
     return create_agent(
         model=get_llm_client(lm_config.main_agent_model,
                              base_url=lm_config.main_agent_base_url,
@@ -115,25 +147,22 @@ def build_main_agent():
         system_prompt=main_agent_system_prompt(),
         tools=MAIN_AGENT_TOOLS,
         context_schema=TurnContext,
-        # D48：安全网中间件。业务错误语义仍由工具返回的 ToolError 承担，
-        # 这里只限制失控循环、兜住未捕获异常。
-        middleware=[
-            ToolCallLimitMiddleware(run_limit=MAIN_AGENT_TOOL_CALL_LIMIT),
-            ToolErrorMiddleware(on_error=_on_tool_error),
-            # 工具开始/结束写成 custom stream，替代 stream_consumer 的 updates 推断
-            TraceToolMiddleware(),
-        ],
+        checkpointer=checkpointer,
+        middleware=middleware,
     )
 
 
 _agent_cache = None
+_agent_cache_kind = None
 
 
 def _get_agent():
-    """主 agent 惰性构建 + 进程内复用（编译不便宜，服务场景别每轮重建）"""
-    global _agent_cache
-    if _agent_cache is None:
-        _agent_cache = build_main_agent()
+    """主 agent 惰性构建 + 进程内复用；checkpointer 降级/恢复时按 kind 重建。"""
+    global _agent_cache, _agent_cache_kind
+    saver, kind = get_checkpointer()
+    if _agent_cache is None or _agent_cache_kind != kind:
+        _agent_cache = build_main_agent(checkpointer=saver)
+        _agent_cache_kind = kind
     return _agent_cache
 
 

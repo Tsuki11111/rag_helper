@@ -82,8 +82,11 @@
   `main_agent.py / api / runtime / context / memory / common / tools`，四个工具域折叠
   `api/application/domain/infrastructure` 四层骨架；`context` 独立承接本轮 ContextVar，
   `memory` 承接跨轮策略，票据下沉 `app/core/tool_context.py`（§3.145，architecture D47）。
-- **框架化 Phase 1（2026-12-05）**：19 个工具改 `@tool` + `args_schema`，
-  `build_main_agent` 加工具调用上限与异常兜底中间件；工具名/参数名不变（§3.146，D48）。
+- **框架化 Phase 1–4（2026-12-05）**：19 个工具改 `@tool` + `args_schema`；
+  `TurnContext` 走 `context_schema`；工具执行流走 custom stream；主 agent 接
+  checkpointer（thread_id=session_id）+ `SummarizationMiddleware`，旧会话用
+  `chat_message` 播种一次，`chat_message` 转为持久展示投影（§3.146–§3.149，D48）。
+  下一步 Phase 5：表单改 `interrupt()` + `Command(resume=…)`，需同步 Java / proto。
 
 **下一步**：新业务能力 / 月末演示场景；评估按
 [docs/evaluation-plan.md](docs/evaluation-plan.md) 推进，需求与里程碑见
@@ -5508,6 +5511,36 @@ object，模型只能靠 docstring 猜结构；同时 `recursion_limit=9999` 几
 
 **刻意没改**：delta 仍是结束后补发；Trace 字段（kind/agent/detail）不变；
 工具名/参数/返回原文仍不进入事件。
+
+### 3.149 框架化 Phase 4：checkpointer + 摘要 + 历史播种（D48，2026-12-05）
+
+**背景**：此前主 agent 每轮把 Mongo 最近 10 条历史整体塞进模型，框架的
+checkpointer / 摘要完全没用上。D48 定下「checkpointer 管模型状态、`chat_message`
+管持久展示」的双轨后，这一步把模型上下文交给 LangGraph。
+
+**改动**：
+- `build_main_agent(checkpointer=None)`：有 saver 时挂 `SummarizationMiddleware`
+  （40 条触发、保留 20 条，摘要模型复用主模型配置与记账 callback）；
+  无 saver 的测试 / 无状态路径不挂，避免多一次模型调用。
+- `_get_agent` 按 saver kind 缓存；内存版与 Mongo 版切换时重建 agent。
+- `consume_stream(..., thread_id=...)` 把 `thread_id` 写进 `configurable`；
+  `_execute_turn` 传 `thread_id=ctx.session_id`。
+- `runtime/turn.py`：`_prepare_agent_input` —— 有 checkpointer 时只送本轮用户消息；
+  检查点为空（新会话 / 旧会话首次接入 / TTL 过期）时用最近历史 `update_state`
+  播种一次。`_reply_since` 从后往前找本轮 HumanMessage 作为终稿扫描起点
+  （摘要会压缩历史，不能再用输入长度推算）。
+- `query_service._delete_session_checkpoints`：先删 `session_id` 线程，
+  再按 `query_runs.trace_id` 清旧 run_id 线程；无 trace 也仍删会话线程。
+- 新增 `tests/unit/test_checkpoint_input.py`；`test_query_service_checks` 期望
+  删除 3 个线程（会话 + 两个 trace_id）。
+
+**验证**：pytest **236 passed / 30 skipped**；`-m regression` **44 passed / 8 skipped**；
+守卫 2 passed；`compileall app tests scripts` 与 `git diff --check` 通过。
+
+**刻意没改**：`chat_message` 的写入字段与历史接口不变；检索图仍不带 saver；
+暂停 / 墙钟 / token 预算仍在 runner；Phase 5（interrupt 表单）留到下一阶段。
+**已知限制**：`SummarizationMiddleware` 的触发/保留阈值按消息条数设置，
+尚未用评测数据校准；先观察一轮再定 token 阈值。
 
 ## 4. 已知陷阱（踩过的坑，务必注意）
 
