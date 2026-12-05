@@ -20,7 +20,6 @@ import sys
 import grpc
 
 from app.agent.api.proto_gen import agent_pb2, agent_pb2_grpc
-
 TARGET = "127.0.0.1:8003"
 
 
@@ -54,6 +53,7 @@ def _print_stream(stream) -> str:
             print(f"  [{kind}]")
     return session_id
 
+# 离线回归测试
 
 def main() -> None:
     if len(sys.argv) < 2:
