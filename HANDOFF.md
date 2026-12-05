@@ -5209,6 +5209,21 @@ Tomcat 11.0.7，后端改 8083）。本仓库 `ITS_MYGO_BASE_URL` 未配置时�
 「推荐一款打印机，预算一千以内」：final 返回 451 字答案 + 3 张商品卡
 （奔图 P3030 / 奔图 P3000 / 联想 Z2），无「接口暂时不可用」兜底。
 
+### 3.138 本地回调统一走 ItsMyGo nginx（2026-12-05，取代 3.137 的直连地址）
+
+**背景**：ItsMyGo 新约定本地所有 HTTP 访问统一走 dev-infra 的 nginx
+（`http://localhost:9090`）：`/api` 与 `/internal` 都反代到后端，后端端口变化只改 nginx
+upstream，调用方不再跟着改。
+
+**改动**：
+- 本地 `.env`：`ITS_MYGO_BASE_URL=http://127.0.0.1:9090`；
+- `.env.example`：示例改为 9090，说明由 ItsMyGo 的 `dev:joint` 按 `DEV_PROXY_PORT` 注入；
+- 代码默认值（`app/conf/its_mygo_config.py`）未改：无 `.env` 时仍默认 `127.0.0.1:8080`，
+  生产/容器由各自环境变量覆盖。
+
+**验证**：`http://127.0.0.1:9090/internal/agent/profile` 返回 Java 的票据校验 JSON（401），
+说明 nginx 的 `/internal` 路由与后端链路正常；9090 `/api/health` 200。
+
 ## 4. 已知陷阱（踩过的坑，务必注意）
 
 
