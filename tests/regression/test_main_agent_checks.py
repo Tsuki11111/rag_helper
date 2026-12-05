@@ -172,8 +172,11 @@ def _check_main_agent_tools_and_builder() -> list:
     captured: dict = {}
     real = _ma.create_agent
     real_llm = _ma.get_llm_client
+    real_key = _ma.lm_config.main_agent_api_key
     _ma.create_agent = lambda **kwargs: captured.update(kwargs) or object()
     _ma.get_llm_client = lambda *a, **k: object()
+    # 干净环境（CI）没有 .env，这里只验证接线，用假密钥绕开配置校验
+    _ma.lm_config.main_agent_api_key = "test-key"
     try:
         build_main_agent()
     except Exception as e:
@@ -182,6 +185,7 @@ def _check_main_agent_tools_and_builder() -> list:
     finally:
         _ma.create_agent = real
         _ma.get_llm_client = real_llm
+        _ma.lm_config.main_agent_api_key = real_key
     if captured.get("tools") is not MAIN_AGENT_TOOLS:
         problems.append("build_main_agent 没把 MAIN_AGENT_TOOLS 传给 create_agent")
     if "subagents" in captured:
