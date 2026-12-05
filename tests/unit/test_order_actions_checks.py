@@ -3,6 +3,7 @@ import httpx
 import pytest
 
 import app.agent.capabilities.order_service.api.actions as _aa
+from app.agent.capabilities.order_service.domain.rules import BATCH_LIMIT
 
 globals().update({k: v for k, v in vars(_aa).items() if not k.startswith("__")})
 

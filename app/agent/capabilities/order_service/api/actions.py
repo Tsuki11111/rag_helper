@@ -7,14 +7,7 @@ M9 / M10：下单与退款申请的工具适配层。
 from app.agent.capabilities.order_service.application.order_action_service import (
     OrderActionService,
 )
-from app.agent.capabilities.order_service.domain.rules import (
-    BATCH_LIMIT,
-    REFUNDABLE_STATUSES,
-    URGE_REFUNDABLE_STATUSES,
-    URGE_SHIPPABLE_STATUSES,
-)
 from app.clients.its_mygo_client import call
-from app.conf.order_service_config import order_service_config
 
 
 def _service() -> OrderActionService:
