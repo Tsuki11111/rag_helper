@@ -2,7 +2,7 @@
 from langchain.messages import AIMessage, HumanMessage
 
 from app.agent.runtime.grounding import deterministic_issues
-from app.agent.runtime.main_agent import _grounding_user_text
+from app.agent.runtime.turn import _grounding_user_text
 
 
 def test_grounding_user_text_keeps_history():

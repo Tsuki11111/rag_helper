@@ -6,12 +6,12 @@ from types import SimpleNamespace
 from app.clients.mongo_run_clients import QueryRunRecord, save_query_run
 from app.core.logger import logger
 
-MAIN_AGENT = Path(__file__).resolve().parents[2] / "app" / "agent" / "runtime" / "main_agent.py"
+TURN = Path(__file__).resolve().parents[2] / "app" / "agent" / "runtime" / "turn.py"
 
 
 def _write_sites() -> list:
-    """主 agent 里所有 save_query_run(...) 调用节点（AST，不导入模块）"""
-    tree = ast.parse(MAIN_AGENT.read_text(encoding="utf-8"))
+    """执行骨架里所有 save_query_run(...) 调用节点（AST，不导入模块）"""
+    tree = ast.parse(TURN.read_text(encoding="utf-8"))
     return [
         node for node in ast.walk(tree)
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)

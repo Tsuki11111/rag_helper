@@ -4,7 +4,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
-from app.agent.runtime.main_agent import _consume_stream
+from app.agent.runtime.stream_consumer import consume_stream as _consume_stream
 
 
 class _ScriptedToolModel(BaseChatModel):

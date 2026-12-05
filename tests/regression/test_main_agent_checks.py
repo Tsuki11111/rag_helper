@@ -15,15 +15,22 @@ import uuid
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
+import app.agent.runtime.internal_events as _events
 import app.agent.runtime.main_agent as _ma
+import app.agent.runtime.turn as _turn
+import app.agent.tools.product_kb.tool as _rag_tool
+from app.agent.runtime.trace_labels import TRACE_TOOL_LABELS as _TRACE_TOOL_LABELS
 
 globals().update({k: v for k, v in vars(_ma).items() if not k.startswith("__")})
+globals().update({k: v for k, v in vars(_turn).items() if not k.startswith("__")})
+globals().update({k: v for k, v in vars(_events).items() if not k.startswith("__")})
+globals().update({k: v for k, v in vars(_rag_tool).items() if not k.startswith("__")})
 
 
 def _check_history_product_context() -> list:
     """离线自测：从真实历史解析产品主体，且不把当前问题当历史。"""
     problems = []
-    old_resolve = _ma.resolve_product
+    old_resolve = _turn.resolve_product
 
     def fake_resolve(text):
         if "万用表" in text:
@@ -31,7 +38,7 @@ def _check_history_product_context() -> list:
                     "target_model": "RS-12", "manual_id": "manual"}
         return {"status": "none", "item_names": []}
 
-    _ma.resolve_product = fake_resolve
+    _turn.resolve_product = fake_resolve
     try:
         got = _find_history_product([
             HumanMessage(content="万用表RS-12怎么测电压"),
@@ -47,7 +54,7 @@ def _check_history_product_context() -> list:
         if current_only:
             problems.append(f"把当前问题误当历史产品：{current_only}")
     finally:
-        _ma.resolve_product = old_resolve
+        _turn.resolve_product = old_resolve
     return problems
 
 def _check_fact_ledger() -> list:
@@ -145,13 +152,13 @@ def _check_search_product_kb_wrapper() -> list:
     """回归：search_product_kb 复用 _rag_task，把答案文本作为工具结果返回。"""
     problems: list = []
     captured: dict = {}
-    real = _ma._rag_task
-    _ma._rag_task = lambda payload: (
+    real = _rag_tool._rag_task
+    _rag_tool._rag_task = lambda payload: (
         captured.update(payload) or {"messages": [AIMessage(content="检索答案")]})
     try:
         out = search_product_kb("怎么装")
     finally:
-        _ma._rag_task = real
+        _rag_tool._rag_task = real
     if out != "检索答案":
         problems.append(f"search_product_kb 没返回 _rag_task 的答案：{out!r}")
     messages = captured.get("messages") or []
@@ -558,9 +565,9 @@ def _check_rag_tool_images_channel() -> list:
     col = get_history_mongo_tool().db["chat_message"]
     col.delete_many({"session_id": sid})
     real_get = _ma._get_agent
-    real_retrieval = _ma.get_retrieval_app
+    real_retrieval = _rag_tool.get_retrieval_app
     _ma._get_agent = lambda: _FakeAgent()
-    _ma.get_retrieval_app = lambda: _FakeRetrievalApp()
+    _rag_tool.get_retrieval_app = lambda: _FakeRetrievalApp()
     try:
         result = run_main_agent(sid, "自测：配图通道", on_event=events.append)
 
@@ -589,7 +596,7 @@ def _check_rag_tool_images_channel() -> list:
         problems.append(f"跑配图通道时抛异常：{type(e).__name__}: {e}")
     finally:
         _ma._get_agent = real_get
-        _ma.get_retrieval_app = real_retrieval
+        _rag_tool.get_retrieval_app = real_retrieval
         try:
             col.delete_many({"session_id": sid})
             get_query_run_tool().collection.delete_many({"session_id": sid})
@@ -632,9 +639,9 @@ def _check_web_toggle_wired() -> list:
     col = get_history_mongo_tool().db["chat_message"]
     col.delete_many({"session_id": sid})
     real_get = _ma._get_agent
-    real_retrieval = _ma.get_retrieval_app
+    real_retrieval = _rag_tool.get_retrieval_app
     _ma._get_agent = lambda: _FakeAgent()
-    _ma.get_retrieval_app = lambda: _FakeRetrievalApp()
+    _rag_tool.get_retrieval_app = lambda: _FakeRetrievalApp()
     try:
         result = run_main_agent(sid, "自测：联网开关", enable_web_search=False)
         if captured.get("ctx_flag") is not False:
@@ -651,7 +658,7 @@ def _check_web_toggle_wired() -> list:
         problems.append(f"跑联网开关接线时抛异常：{type(e).__name__}: {e}")
     finally:
         _ma._get_agent = real_get
-        _ma.get_retrieval_app = real_retrieval
+        _rag_tool.get_retrieval_app = real_retrieval
         try:
             col.delete_many({"session_id": sid})
             get_query_run_tool().collection.delete_many({"session_id": sid})
@@ -878,8 +885,8 @@ def _check_rag_task_outcome_shape() -> list:
     }
 
     problems = []
-    real_retrieval = _ma.get_retrieval_app
-    _ma.get_retrieval_app = lambda: _FakeRetrievalApp()
+    real_retrieval = _rag_tool.get_retrieval_app
+    _rag_tool.get_retrieval_app = lambda: _FakeRetrievalApp()
     try:
         for capture in (False, True):
             collectors = open_collectors()
@@ -955,7 +962,7 @@ def _check_rag_task_outcome_shape() -> list:
     except Exception as e:
         problems.append(f"跑 _rag_task 结局采集时抛异常：{type(e).__name__}: {e}")
     finally:
-        _ma.get_retrieval_app = real_retrieval
+        _rag_tool.get_retrieval_app = real_retrieval
     return problems
 
 
@@ -989,8 +996,8 @@ def _check_invoke_rag_subgraph_accounting() -> list:
             return {"answer": "x", "images": [], "reranked_docs": []}
 
     sid = "selftest_invoke_accounting"
-    real_retrieval = _ma.get_retrieval_app
-    _ma.get_retrieval_app = lambda: _FakeRetrievalApp()
+    real_retrieval = _rag_tool.get_retrieval_app
+    _rag_tool.get_retrieval_app = lambda: _FakeRetrievalApp()
     stage_timing.start(sid)
     try:
         # ① 无父累加器：独立账
@@ -1037,7 +1044,7 @@ def _check_invoke_rag_subgraph_accounting() -> list:
     except Exception as e:
         problems.append(f"跑记账路径时抛异常：{type(e).__name__}: {e}")
     finally:
-        _ma.get_retrieval_app = real_retrieval
+        _rag_tool.get_retrieval_app = real_retrieval
         stage_timing.clear(sid)
     return problems
 
@@ -1060,14 +1067,14 @@ def _check_turn_result_branches() -> list:
     problems = []
     saved_runs: list = []
 
-    real = {name: getattr(_ma, name) for name in (
-        "_safe_save", "_save_prior_answer", "save_query_run",
+    real = {name: getattr(_turn, name) for name in (
+        "safe_save", "save_prior_answer", "save_query_run",
         "get_recent_messages", "dispatch_form_result")}
-    _ma._safe_save = lambda *a, **k: None
-    _ma._save_prior_answer = lambda *a, **k: None
-    _ma.save_query_run = saved_runs.append
-    _ma.get_recent_messages = lambda *a, **k: []
-    _ma.dispatch_form_result = lambda fid, values, history: {
+    _turn.safe_save = lambda *a, **k: None
+    _turn.save_prior_answer = lambda *a, **k: None
+    _turn.save_query_run = saved_runs.append
+    _turn.get_recent_messages = lambda *a, **k: []
+    _turn.dispatch_form_result = lambda fid, values, history: {
         "ok": True, "kind": "dispatched", "answer": "退款已提交"}
     events: list = []
     ctx = _TurnContext(session_id="selftest_turn_result", message="自测问题",
@@ -1093,7 +1100,7 @@ def _check_turn_result_branches() -> list:
 
         # 表单失败口径：返回值仍是 answered（调用方按它决定事件），
         # 运行记录记 error 并标降级 —— 两者分裂是现状，钉住防止无声改变。
-        _ma.dispatch_form_result = lambda fid, values, history: {
+        _turn.dispatch_form_result = lambda fid, values, history: {
             "ok": False, "kind": "invalid", "answer": "表单处理失败，请重新发起一次。"}
         form_failed = _run_form_branch(ctx, {"form_id": "f2", "values": {}})
         run_form_failed = saved_runs[-1]
@@ -1102,7 +1109,7 @@ def _check_turn_result_branches() -> list:
         return problems
     finally:
         for name, fn in real.items():
-            setattr(_ma, name, fn)
+            setattr(_turn, name, fn)
 
     expect_outcome = {"guard": "blocked", "safety": "rejected",
                       "unknown_event": "error", "form": "answered"}
@@ -1167,15 +1174,15 @@ def _check_no_match_promotion() -> list:
     problems = []
     saved_runs: list = []
     prior_calls: list = []
-    real = {name: getattr(_ma, name) for name in (
-        "_safe_save", "_save_prior_answer", "save_query_run")}
-    _ma._safe_save = lambda *a, **k: None
-    _ma._save_prior_answer = lambda *a, **k: prior_calls.append(a)
-    _ma.save_query_run = saved_runs.append
+    real = {name: getattr(_turn, name) for name in (
+        "safe_save", "save_prior_answer", "save_query_run")}
+    _turn.safe_save = lambda *a, **k: None
+    _turn.save_prior_answer = lambda *a, **k: prior_calls.append(a)
+    _turn.save_query_run = saved_runs.append
     ctx = _TurnContext(session_id="selftest_no_match", message="自测问题",
                        run_id="rt_no_match", emit=lambda ev: None)
 
-    def _turn(outcome, sub_outcomes):
+    def _make_turn(outcome, sub_outcomes):
         return {"reply": "兜底答案", "outcome": outcome, "error_msg": "",
                 "forms": [], "sub_outcomes": sub_outcomes, "sub_images": [],
                 "sub_products": [], "acc": UsageAccumulator(), "grounding": {}}
@@ -1183,19 +1190,19 @@ def _check_no_match_promotion() -> list:
     try:
         cases = {
             "全部 no_match": _finalize_turn(
-                ctx, _turn("answered", [{"outcome": "no_match"}])),
-            "混合结局": _finalize_turn(ctx, _turn("answered", [
+                ctx, _make_turn("answered", [{"outcome": "no_match"}])),
+            "混合结局": _finalize_turn(ctx, _make_turn("answered", [
                 {"outcome": "no_match"}, {"outcome": "answered"}])),
             "暂停轮": _finalize_turn(
-                ctx, _turn("paused", [{"outcome": "no_match"}])),
-            "无派发": _finalize_turn(ctx, _turn("answered", [])),
+                ctx, _make_turn("paused", [{"outcome": "no_match"}])),
+            "无派发": _finalize_turn(ctx, _make_turn("answered", [])),
         }
     except Exception as e:
         problems.append(f"跑 no_match 提升时抛异常：{type(e).__name__}: {e}")
         return problems
     finally:
         for name, fn in real.items():
-            setattr(_ma, name, fn)
+            setattr(_turn, name, fn)
 
     expect = {"全部 no_match": "no_match", "混合结局": "answered",
               "暂停轮": "paused", "无派发": "answered"}

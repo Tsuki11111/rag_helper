@@ -1,5 +1,7 @@
 """表单回传：失败可重试，并发提交只认一次。"""
-import app.agent.runtime.forms as forms
+import app.agent.memory.forms as memory_forms
+import app.agent.runtime.forms as runtime_forms
+import app.agent.tools.forms as form_tools
 import app.agent.tools.order.actions as order_actions
 
 
@@ -20,7 +22,7 @@ class _FakeRedis:
 
 
 def _form():
-    return forms.build_form(
+    return form_tools.build_form(
         form_type="refund_reason", title="退款", fields=[],
         meta={"orderNo": "NO1"})
 
@@ -31,13 +33,14 @@ def _history(form):
 
 def test_failed_tool_releases_claim(monkeypatch):
     redis = _FakeRedis()
-    monkeypatch.setattr(forms, "get_redis", lambda: redis)
+    monkeypatch.setattr(memory_forms, "get_redis", lambda: redis)
     monkeypatch.setattr(
         order_actions, "prepare_refund",
         lambda order_no, reason="": "操作未完成：平台服务暂时不可用")
 
     form = _form()
-    result = forms.dispatch_form_result(form["form_id"], {"reason": "瑕疵"}, _history(form))
+    result = runtime_forms.dispatch_form_result(
+        form["form_id"], {"reason": "瑕疵"}, _history(form))
 
     assert result["ok"] is False
     assert redis.keys == set()
@@ -46,14 +49,16 @@ def test_failed_tool_releases_claim(monkeypatch):
 
 def test_duplicate_submit_is_rejected(monkeypatch):
     redis = _FakeRedis()
-    monkeypatch.setattr(forms, "get_redis", lambda: redis)
+    monkeypatch.setattr(memory_forms, "get_redis", lambda: redis)
     monkeypatch.setattr(
         order_actions, "prepare_refund",
         lambda order_no, reason="": "退款申请草稿已生成（尚未提交）。")
 
     form = _form()
-    first = forms.dispatch_form_result(form["form_id"], {"reason": "瑕疵"}, _history(form))
-    second = forms.dispatch_form_result(form["form_id"], {"reason": "瑕疵"}, _history(form))
+    first = runtime_forms.dispatch_form_result(
+        form["form_id"], {"reason": "瑕疵"}, _history(form))
+    second = runtime_forms.dispatch_form_result(
+        form["form_id"], {"reason": "瑕疵"}, _history(form))
 
     assert first["ok"] is True
     assert second["ok"] is False

@@ -157,7 +157,7 @@ def _check_evidence_recall_metrics() -> list:
     if non_answer["eligible"]:
         problems.append("非 answered 用例不应参与 Recall")
     # 同一套数据也守住主 agent 的多派发聚合（去重保序 / local+web 计数）
-    from app.agent.runtime.main_agent import _aggregate_sub_evidence
+    from app.agent.runtime.turn import _aggregate_sub_evidence
     ids, local, web, total = _aggregate_sub_evidence([
         {"topk_chunk_ids": ["1", "2"], "topk_local": 2, "topk_web": 0, "topk_total": 2},
         {"topk_chunk_ids": ["2", "3"], "topk_local": 1, "topk_web": 1, "topk_total": 2},

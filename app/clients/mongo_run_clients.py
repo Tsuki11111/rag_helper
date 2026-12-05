@@ -125,7 +125,8 @@ class QueryRunRecord(TypedDict, total=False):
     tenant_id: str                           # 无租户时写空串，不写 None
     question: str
     # 顶层结局由主 agent 写：answered / no_match / blocked / rejected / paused / error。
-    # no_match 由子图结局提升而来（全部派发都 no_match 时，见 main_agent._finalize_turn）；
+    # no_match 由子图结局提升而来（全部派发都 no_match 时，
+    # 见 `app/agent/runtime/turn.py::_finalize_turn`）；
     # OUTCOME_* 里的 no_match / waiting_user 只出现在 sub_outcomes[].outcome。
     outcome: str
     answer_chars: int
@@ -134,10 +135,10 @@ class QueryRunRecord(TypedDict, total=False):
     degraded_list: List[str]
     ts: float                                # 写入时刻（epoch 秒）
 
-    # ── 只有表单回传 `_run_form_branch` 写 ──
+    # ── 只有表单回传 `runtime/turn.py::_run_form_branch` 写 ──
     form_result: Dict[str, str]              # {"form_id": ..., "kind": ...}
 
-    # ── 只有问答收尾 `_finalize_turn` 写 ──
+    # ── 只有问答收尾 `runtime/turn.py::_finalize_turn` 写 ──
     rewritten_query: str
     item_names: List[str]
     enable_web_search: bool

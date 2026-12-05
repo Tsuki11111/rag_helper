@@ -1,7 +1,7 @@
 """终稿只取本轮新增消息，历史回答不能冒充本轮回复。"""
 from langchain_core.messages import AIMessage, HumanMessage
 
-from app.agent.runtime.main_agent import _last_reply
+from app.agent.runtime.stream_consumer import last_reply as _last_reply
 
 
 def test_history_reply_is_not_reused():

@@ -5,9 +5,11 @@
 import pytest
 
 import app.agent.runtime.forms as _mod
+import app.agent.tools.forms as _form_tools
 from app.agent.context import close_collectors, current_forms, open_collectors
 
 globals().update({k: v for k, v in vars(_mod).items() if not k.startswith("__")})
+globals().update({k: v for k, v in vars(_form_tools).items() if not k.startswith("__")})
 
 
 def _check_forms_roundtrip() -> list:
