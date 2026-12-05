@@ -1,11 +1,11 @@
 # 架构选型 · 买小购（一次买够平台客服智能体）
 
 > **本文定位**：回答「**选了什么、为什么选它、整体长什么样**」。
-> 「**具体怎么实现、代价是什么**」在 [implementation.md](../implementation.md)（技术详细实现），
+> 「**具体怎么实现、代价是什么**」在 [implementation.md](implementation.md)（技术详细实现），
 > 「**当前状态 / 坑 / 操作**」以 [HANDOFF.md](../HANDOFF.md) 为准，
 > 「**要做什么、做到什么程度**」在 [docs/requirements.md](requirements.md)。
 > 接口契约的**源码**是 [proto/agent.proto](../proto/agent.proto)；部署操作见 [docs/deployment.md](deployment.md)；
-> 评估方案见 [evaluation-plan.md](../evaluation-plan.md)。
+> 评估方案见 [evaluation-plan.md](evaluation-plan.md)。
 >
 > 归并说明：原 `evolution-plan.md` 的**需求与路线**部分并入 `docs/requirements.md`，
 > **技术依据与契约**部分并入本文；原 `docs/decisions-evolution.md` 的 D1–D8 与后续 D9–D15 并入本文 §6。
@@ -18,11 +18,11 @@
 |---|---|
 | 要做什么 / 验收标准 / 范围外 | [docs/requirements.md](requirements.md) |
 | 选了什么技术、为什么、整体架构 | **本文** |
-| 每个节点/每层具体怎么实现 | [implementation.md](../implementation.md) |
+| 每个节点/每层具体怎么实现 | [implementation.md](implementation.md) |
 | 现在做到哪、有哪些坑、怎么操作 | [HANDOFF.md](../HANDOFF.md) |
 | gRPC 契约的字段与语义 | [proto/agent.proto](../proto/agent.proto)（源码即权威） |
 | 怎么部署、端口、联合启动 | [docs/deployment.md](deployment.md) |
-| 质量怎么评估 | [evaluation-plan.md](../evaluation-plan.md) |
+| 质量怎么评估 | [evaluation-plan.md](evaluation-plan.md) |
 
 **冲突时的优先级**：契约以 `proto/agent.proto` 为准；状态与坑以 HANDOFF 为准；需求与范围以
 requirements 为准；本文与 implementation 冲突时以实现侧（implementation）为准并回头修本文。
@@ -131,7 +131,7 @@ Java ──gRPC Converse(message, session_id)──> agent 服务
 
 | 模块 | 职责 | 详细实现 |
 |---|---|---|
-| `app/importing/` | 导入图：解析、切图、切分、产品主体识别、向量化、图谱导入、去重与续跑 | [implementation.md](../implementation.md) §3 |
+| `app/importing/` | 导入图：解析、切图、切分、产品主体识别、向量化、图谱导入、去重与续跑 | [implementation.md](implementation.md) §3 |
 | `app/agent/subagents/product_kb/` | 检索图：产品确认、五路召回、RRF、重排、有界循环、答案生成与配图引用 | 同上 §4 |
 | `app/agent/runtime/main_agent.py` | 主 agent、`run_main_agent` 一轮生命周期、subagent 注册、事件流映射 | 同上 §5 |
 | `app/agent/subagents/order_service/` | 订单查询、物流摘要、地址、下单/退款/催办草稿与执行图 | 同上 §5 + HANDOFF §3.58–§3.65 |
@@ -232,7 +232,7 @@ agent 工具 prepare（只生成草稿，不执行） → Java 落 agent_actions
 | 工具失败三分（未授权 / 暂时故障 / 业务拒绝）+ 只读重试、写操作永不重试 | 暂时故障靠重试自愈；写操作重试会生成重复草稿/消息 | 写操作失败要用户重来；重试只覆盖只读工具（查订单/目录/地址） |
 | 动作前预检（SKU / 库存 / 地址 / 订单状态） | 提前拦住必然被 Java 拒绝的动作，减少无效确认卡片 | 预检是 best-effort：目录接口一次最多 200 条，超过上限时跳过缺失商品校验 |
 
-完整设计取舍与逐项理由见 [implementation.md](../implementation.md) §11。
+完整设计取舍与逐项理由见 [implementation.md](implementation.md) §11。
 
 ---
 
@@ -312,6 +312,6 @@ agent 工具 prepare（只生成草稿，不执行） → Java 落 agent_actions
 ## 8. 与详细实现文档的关系
 
 - **本文**：选型、架构、边界、决策——**读者是评审者、新加入者、要判断「为什么」的人**；
-- **[implementation.md](../implementation.md)**：每个节点的算法、状态字段、数据表结构、错误处理、
+- **[implementation.md](implementation.md)**：每个节点的算法、状态字段、数据表结构、错误处理、
   命令与文件地图——**读者是改代码的人**；
 - 两者**允许重复观点**，但**细节只在 implementation**；本文若与 implementation 冲突，以实现为准并回头修本文。

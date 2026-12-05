@@ -4,7 +4,7 @@
 > 数据来源（本地保留，`output/` 不入库）：`output/eval/summary_20261114.md`、
 > `output/eval/merged_20261114.jsonl`。
 > 关联文档：[requirements.md](requirements.md)、[architecture.md](architecture.md)、
-> [evaluation-plan.md](../evaluation-plan.md)。
+> [evaluation-plan.md](evaluation-plan.md)。
 >
 > 原则：**不编造指标**。本文所有基线均来自本轮 24 条评测；目标值是下一阶段的验收线，
 > 不是已经达到的结果。

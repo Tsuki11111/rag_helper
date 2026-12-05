@@ -57,7 +57,7 @@
 ```
 
 主 agent 是**唯一对用户说话的「嘴」**；subagent 只干活、只回结果。这是 RAG 无状态化的根据，
-也是「两张嘴打架」红线的落地（见 [docs/architecture.md](docs/architecture.md) §1 / §6 D3）。
+也是「两张嘴打架」红线的落地（见 [docs/architecture.md](architecture.md) §1 / §6 D3）。
 
 ### 0.2 为什么是「两条图 + 一层 agent」
 
@@ -196,7 +196,7 @@ node_entry
        → node_import_milvus → node_import_kg → END
 ```
 
-实现见 [app/importing/agent/main_graph.py](app/importing/agent/main_graph.py)。
+实现见 [app/importing/graph.py](../app/importing/graph.py)。
 
 #### 3.1.1 节点职责速查
 
@@ -223,7 +223,7 @@ node_entry
 
 ### 3.2 状态
 
-`ImportGraphState`（[state.py](app/importing/state.py)）分四组：
+`ImportGraphState`（[state.py](../app/importing/state.py)）分四组：
 
 | 组 | 字段 | 说明 |
 |---|---|---|
@@ -363,7 +363,7 @@ MD 输入路径：`node_entry` 直接置 `md_path`；`node_md_img` 若发现 `md
 | `kb_chunks` | `chunk_key` VARCHAR(64)（`auto_id=False`，无 dynamic field） | `chunk_id` / `file_title`(256) / `title`(256) / `parent_title`(256) / `section_path`(512) / `section_index` / `chunk_index` / `content`(8192) / `item_name`(256) / `dense_vector` / `sparse_vector` | dense HNSW/COSINE；sparse `SPARSE_INVERTED_INDEX`/IP |
 | `kb_item_names` | `item_name` VARCHAR(512) | `item_name` / `file_title` / `dense_vector` | HNSW，COSINE；有意保持 dense-only |
 
-`kb_chunks` 的稳定身份由 [chunk_identity.py](app/utils/chunk_identity.py) 生成
+`kb_chunks` 的稳定身份由 [chunk_identity.py](../app/utils/chunk_identity.py) 生成
 （2026-11-17 精简：只产出下面 5 个字段，中间量不落盘）：
 
 - `doc_id = sha1(file_title)[:16]`；`section_id = sha1(doc_id|parent_title|part)[:16]`；
@@ -411,7 +411,7 @@ stale key，删除失败则整单失败，重试同样可收敛。
 - 不同文档可能描述同一产品，按 `item_name` 删会连带删掉别的文档的切片；
 - `file_title` 才是文档身份。
 
-这条是项目的硬约束，见 [CLAUDE.md](CLAUDE.md) 与 HANDOFF §4.1。
+这条是项目的硬约束，见 [CLAUDE.md](../CLAUDE.md) 与 HANDOFF §4.1。
 
 ### 3.8 知识图谱导入
 
@@ -502,7 +502,7 @@ Neo4j **不存正文**；查询时拿 `chunk_id` 回 Milvus 取 `content`。
 ### 3.12 知识缺口闭环（2026-11-06）
 
 **代码**：`app/core/knowledge_gaps.py`（聚合 / 聚类 / 周报 / 草稿 / 状态）、
-`app/importing/api/file_import_service.py`（5 个管理端接口）、
+`app/importing/api.py`（5 个管理端接口）、
 `prompts/knowledge_gap_draft.prompt`。口径与 `mongo_run_clients.list_knowledge_gaps` 一致。
 
 **口径**：缺口 = `outcome == "no_match"` 或 `web_only == True`；**注入尝试不算缺口**；
@@ -570,7 +570,7 @@ node_item_name_confirm
                          └─ 不足但达上限/预算不够 → node_answer_output（第一轮证据）
 ```
 
-实现见 [main_graph.py](app/agent/subagents/product_kb/application/graph.py)。
+实现见 [main_graph.py](../app/agent/subagents/product_kb/application/graph.py)。
 
 #### 4.1.1 节点职责速查
 
@@ -590,7 +590,7 @@ node_item_name_confirm
 | `node_query_rewrite` | judge 结果 | `retrieval_query` | 受约束改写检索词 |
 | `node_answer_output` | `reranked_docs` | `answer` / `images` | 生成 + 配图 + 输出护栏 |
 
-`QueryGraphState`（[state.py](app/agent/subagents/product_kb/domain/state.py)）三类字段：
+`QueryGraphState`（[state.py](../app/agent/subagents/product_kb/domain/state.py)）三类字段：
 
 1. **输入/输出适配**：`messages`（deepagents 要求子图 state 有这个键）、`original_query`；
 2. **检索中间产物**：五路各自的 chunks、`hyde_doc`、`rrf_chunks`、`reranked_docs`；
@@ -949,7 +949,7 @@ missing/rewrite_hint —— 一律按 `sufficient` 处理。判定器是优化�
 
 ### 5.1 循环类型
 
-`build_main_agent()` 调 `create_deep_agent(...)`（[main_agent.py](app/agent/runtime/main_agent.py)）。
+`build_main_agent()` 调 `create_deep_agent(...)`（[main_agent.py](../app/agent/runtime/main_agent.py)）。
 deepagents 内部最终调用 `langchain.agents.create_agent`，编译出：
 
 ```
@@ -1148,7 +1148,7 @@ subagent 名映射成中文动作（如 `search_products` → 「查询在售商
 - qwen-max 被用户否决（成本/延迟）；
 - 主 agent 的模型调用也走项目的暂时性故障重试（`retry_transient=True`）。
 
-提示词（[prompts/main_agent.prompt](prompts/main_agent.prompt)）的几条硬规则：
+提示词（[prompts/main_agent.prompt](../prompts/main_agent.prompt)）的几条硬规则：
 
 - 产品问题第一步必须先检索，不许凭常识预判「不是平台商品」；
 - 候选只准用检索返回的，不许自己编产品名；
@@ -1210,7 +1210,7 @@ subagent 名映射成中文动作（如 `search_products` → 「查询在售商
 - 仍是**每单一张确认卡片**（确认必须逐张点），返回文案里明确「尚未发送 / 逐张确认」。
 
 **会话内表单**：本期只出协议设计（字段 / 回传 / form_id 防重放），见
-[docs/requirements.md](docs/requirements.md) §2.10；**未改 proto**，等 Java 侧一起评审。
+[docs/requirements.md](requirements.md) §2.10；**未改 proto**，等 Java 侧一起评审。
 
 ### 5.9 会话内表单：下发与回传（2026-11-07）
 
@@ -1360,7 +1360,7 @@ refund_reason（选项由 Java 售后字典补全 → 提交生成带原因草�
   便于统计「改了多少」。
 - **接入点**：`_execute_turn` 在 `outcome=answered` 后调用，修复后的文本再走图片/
   商品卡对账，因此配图与商品卡按最终回复裁剪；拒答/未答不校验。
-- **配置**（[grounding_config.py](app/conf/grounding_config.py)）：
+- **配置**（[grounding_config.py](../app/conf/grounding_config.py)）：
   `REPLY_GROUNDING_ENABLED`、`REPLY_VERIFIER_MODEL`（默认 `deepseek-flash`）、
   `REPLY_VERIFIER_MIN_TOOL_CHARS / MIN_REPLY_CHARS / MAX_LEDGER_CHARS / MAX_TOOL_CHARS`。
   每轮最多多 2 次 flash 调用（校验 + 修复），单次约 ¥0.002–0.003，合计约 ¥0.005–0.007。
@@ -1399,7 +1399,7 @@ refund_reason（选项由 Java 售后字典补全 → 提交生成带原因草�
 | `GET /history/{session_id}` | 会话历史 |
 | `DELETE /history/{session_id}` | 清空历史（含检查点） |
 
-> 评测路由（`/eval/*`）实现位于 [eval_service.py](app/agent/api/eval_service.py) 的独立
+> 评测路由（`/eval/*`）实现位于 [eval_service.py](../app/agent/api/eval_service.py) 的独立
 > `APIRouter`，由 `query_service` 在启动时 `include_router`；上表只列对外路径，便于查契约。
 
 流式时序：
@@ -1432,7 +1432,7 @@ GET /stream/{session_id}
 
 ### 6.2 gRPC（8003）
 
-契约唯一权威：[proto/agent.proto](proto/agent.proto)（与 evolution-plan §5/§6 同步）。
+契约唯一权威：[proto/agent.proto](../proto/agent.proto)（与 evolution-plan §5/§6 同步）。
 
 ```proto
 service AgentService {
@@ -1465,7 +1465,7 @@ Event.oneof {
 - `Converse` 与 HTTP `/query` **复用同一个 `run_main_agent`**，
   只换事件适配层；
 - 缺 `x-user-id` 时本机/自测放行（固定值 `local`）；生产应由 Java 侧保证注入；
-- 测试客户端 [grpc_client.py](app/agent/api/grpc_client.py) 同时是给 Java 侧的
+- 测试客户端 [grpc_client.py](../app/agent/api/grpc_client.py) 同时是给 Java 侧的
   参考实现（proto + 可跑样例 = 最小接口文档）。
 
 ### 6.3 鉴权与安全边界
@@ -1840,8 +1840,8 @@ mongo ─> agent-key-init
 **联合部署**：`docker-compose.itsmygo.yml` 把三个 agent 服务接入 external 网络
 `its-my-go-net`，提供 `rag-agent` / `rag-chat` / `rag-import` 别名，并把
 `ITS_MYGO_BASE_URL` 覆盖成 `http://its-my-go-backend:8080`。
-`deploy.sh joint` 负责定位 ItsMyGo（`ITS_MYGO_DIR` / `.itsmygo-dir` / 同级 / 交互输入）、
-准备两边 `.env`、生成共享密钥、按顺序启动两套，并等 `agent-key-init` 完成。
+ItsMyGo 的 `./deploy.sh joint` 负责定位本仓库、准备两边 `.env`、生成共享密钥、
+按顺序启动两套（本仓库的 compose 由它直接读取），并等 `agent-key-init` 完成。
 
 **中间件别名（2026-10-26 修复）**：agent 服务在联合模式下同时接入 `rag-helper-net`
 与 `its-my-go-net`，而两个网络里都有 `minio` / `redis` 服务名，Docker DNS 会随机解析到
@@ -1859,11 +1859,15 @@ ItsMyGo 的实例，导致 MinIO `InvalidAccessKeyId`、Redis 连错库。现在
 
 ### 9.2 应用启动
 
+启动/部署入口统一在 ItsMyGo 仓库，本仓库不提供启动/部署脚本。
+
 **Docker（推荐新克隆）**：
 
 ```bash
 cp .env.example .env        # 填 OPENAI_API_KEY / DEEPSEEK_API_KEY / EMBEDDING_API_KEY / MINERU_API_TOKEN
-./deploy.sh      # 或 .\deploy.ps1
+# 然后到 ItsMyGo 仓库执行：
+npm run dev:joint           # 本地开发联合启动
+./deploy.sh joint           # 联合部署（Docker）
 ```
 
 **本地 venv**：
@@ -1965,7 +1969,7 @@ Redis 任务状态和 Milvus 临时集合的 upsert/delete。
 - 留空 = 不参与，而不是期望 0；
 - 先标 30 条，隔一天重标，一致率 < 90% 先改规范。
 
-工具 [app/core/eval_cases.py](app/core/eval_cases.py)：
+工具 [app/eval/cases.py](../app/eval/cases.py)：
 
 | 命令 | 作用 |
 |---|---|
@@ -2309,34 +2313,34 @@ Ragas/DeepEval 属于「离线指标库」，当前 gold 集与断言还没到�
 
 | 子系统 | 文件 |
 |---|---|
-| 主 agent / 统一执行函数 | [app/agent/runtime/main_agent.py](app/agent/runtime/main_agent.py) |
-| 流消费 / 终稿提取 | [app/agent/runtime/stream_consumer.py](app/agent/runtime/stream_consumer.py) |
-| 配图/商品对账 | [app/agent/runtime/answer_reconcile.py](app/agent/runtime/answer_reconcile.py) |
-| 执行流中文标签 | [app/agent/runtime/trace_labels.py](app/agent/runtime/trace_labels.py) |
-| 共享 Java / 政策客户端 | [app/clients/its_mygo_client.py](app/clients/its_mygo_client.py) / [policy_repository.py](app/clients/policy_repository.py) |
-| 主 agent 提示词 | [prompts/main_agent.prompt](prompts/main_agent.prompt) |
-| 检索图拓扑 | [app/agent/subagents/product_kb/application/graph.py](app/agent/subagents/product_kb/application/graph.py) |
-| 检索图状态 | [app/agent/subagents/product_kb/domain/state.py](app/agent/subagents/product_kb/domain/state.py) |
-| 检索节点 | [app/agent/subagents/product_kb/application/nodes/](app/agent/subagents/product_kb/application/nodes/) |
-| 结局映射 | [app/agent/subagents/product_kb/domain/outcome.py](app/agent/subagents/product_kb/domain/outcome.py) |
-| 检索循环 | [node_retrieval_gate.py](app/agent/subagents/product_kb/application/nodes/node_retrieval_gate.py) / [node_query_rewrite.py](app/agent/subagents/product_kb/application/nodes/node_query_rewrite.py) |
-| 导入图拓扑 | [app/importing/graph.py](app/importing/graph.py) |
-| 导入节点 | [app/importing/nodes/](app/importing/nodes/) |
-| 图片价值过滤 | [image_filter_utils.py](app/utils/image_filter_utils.py) |
-| 导入服务 | [app/importing/api/file_import_service.py](app/importing/api/file_import_service.py) |
-| 问答服务 | [app/agent/api/query_service.py](app/agent/api/query_service.py) |
-| gRPC 服务 / 客户端 | [grpc_service.py](app/agent/api/grpc_service.py) / [grpc_client.py](app/agent/api/grpc_client.py) |
-| 知识缺口闭环 | [knowledge_gaps.py](app/core/knowledge_gaps.py) / [knowledge_gap_draft.prompt](prompts/knowledge_gap_draft.prompt) |
-| gRPC 契约 | [proto/agent.proto](proto/agent.proto) |
-| 记账 / 预算 / 重试 | [usage_tracker.py](app/core/usage_tracker.py) / [budget.py](app/core/budget.py) / [retry.py](app/core/retry.py) |
-| 错误分级 / 护栏 | [error_policy.py](app/core/error_policy.py) / [input_guard.py](app/core/input_guard.py) |
-| 日志 / 查询 | [logger.py](app/core/logger.py) / [log_query.py](app/core/log_query.py) |
-| 公共小工具 | [llm_json.py](app/core/llm_json.py) / [text_utils.py](app/core/text_utils.py) / [bm25.py](app/core/bm25.py) / [unavailable_window.py](app/core/unavailable_window.py) / [dependency_probe.py](app/core/dependency_probe.py) |
-| 会话 / 运行记录 | [mongo_history_clients.py](app/clients/mongo_history_clients.py) / [mongo_run_clients.py](app/clients/mongo_run_clients.py) |
-| 检查点 / 任务状态 | [mongo_checkpoint_clients.py](app/clients/mongo_checkpoint_clients.py) / [task_utils.py](app/utils/task_utils.py) |
-| 回归 / 评估 | [regression.py](app/core/regression.py) / [tests/](tests/) / [app/eval/cases.py](app/eval/cases.py) / [app/eval/judge.py](app/eval/judge.py) / [app/eval/runner.py](app/eval/runner.py) / [app/eval/case_store.py](app/eval/case_store.py) / [eval/cases.yaml](eval/cases.yaml) |
-| 配置 | [app/conf/](app/conf/) / [.env.example](.env.example) |
-| 部署 | [docker-compose.yml](docker-compose.yml) / [docker-compose.itsmygo.yml](docker-compose.itsmygo.yml) / [Dockerfile](Dockerfile) / [deploy.sh](deploy.sh)；本地基础设施用 ItsMyGo `dev-infra/` |
+| 主 agent / 统一执行函数 | [app/agent/runtime/main_agent.py](../app/agent/runtime/main_agent.py) |
+| 流消费 / 终稿提取 | [app/agent/runtime/stream_consumer.py](../app/agent/runtime/stream_consumer.py) |
+| 配图/商品对账 | [app/agent/runtime/answer_reconcile.py](../app/agent/runtime/answer_reconcile.py) |
+| 执行流中文标签 | [app/agent/runtime/trace_labels.py](../app/agent/runtime/trace_labels.py) |
+| 共享 Java / 政策客户端 | [app/clients/its_mygo_client.py](../app/clients/its_mygo_client.py) / [policy_repository.py](../app/clients/policy_repository.py) |
+| 主 agent 提示词 | [prompts/main_agent.prompt](../prompts/main_agent.prompt) |
+| 检索图拓扑 | [app/agent/subagents/product_kb/application/graph.py](../app/agent/subagents/product_kb/application/graph.py) |
+| 检索图状态 | [app/agent/subagents/product_kb/domain/state.py](../app/agent/subagents/product_kb/domain/state.py) |
+| 检索节点 | [app/agent/subagents/product_kb/application/nodes/](../app/agent/subagents/product_kb/application/nodes/) |
+| 结局映射 | [app/agent/subagents/product_kb/domain/outcome.py](../app/agent/subagents/product_kb/domain/outcome.py) |
+| 检索循环 | [node_retrieval_gate.py](../app/agent/subagents/product_kb/application/nodes/node_retrieval_gate.py) / [node_query_rewrite.py](../app/agent/subagents/product_kb/application/nodes/node_query_rewrite.py) |
+| 导入图拓扑 | [app/importing/graph.py](../app/importing/graph.py) |
+| 导入节点 | [app/importing/nodes/](../app/importing/nodes/) |
+| 图片价值过滤 | [image_filter_utils.py](../app/utils/image_filter_utils.py) |
+| 导入服务 | [app/importing/api.py](../app/importing/api.py) |
+| 问答服务 | [app/agent/api/query_service.py](../app/agent/api/query_service.py) |
+| gRPC 服务 / 客户端 | [grpc_service.py](../app/agent/api/grpc_service.py) / [grpc_client.py](../app/agent/api/grpc_client.py) |
+| 知识缺口闭环 | [knowledge_gaps.py](../app/core/knowledge_gaps.py) / [knowledge_gap_draft.prompt](../prompts/knowledge_gap_draft.prompt) |
+| gRPC 契约 | [proto/agent.proto](../proto/agent.proto) |
+| 记账 / 预算 / 重试 | [usage_tracker.py](../app/core/usage_tracker.py) / [budget.py](../app/core/budget.py) / [retry.py](../app/core/retry.py) |
+| 错误分级 / 护栏 | [error_policy.py](../app/core/error_policy.py) / [input_guard.py](../app/core/input_guard.py) |
+| 日志 / 查询 | [logger.py](../app/core/logger.py) / [log_query.py](../app/core/log_query.py) |
+| 公共小工具 | [llm_json.py](../app/core/llm_json.py) / [text_utils.py](../app/core/text_utils.py) / [bm25.py](../app/core/bm25.py) / [unavailable_window.py](../app/core/unavailable_window.py) / [dependency_probe.py](../app/core/dependency_probe.py) |
+| 会话 / 运行记录 | [mongo_history_clients.py](../app/clients/mongo_history_clients.py) / [mongo_run_clients.py](../app/clients/mongo_run_clients.py) |
+| 检查点 / 任务状态 | [mongo_checkpoint_clients.py](../app/clients/mongo_checkpoint_clients.py) / [task_utils.py](../app/utils/task_utils.py) |
+| 回归 / 评估 | [regression.py](../app/core/regression.py) / [tests/](../tests/) / [app/eval/cases.py](../app/eval/cases.py) / [app/eval/judge.py](../app/eval/judge.py) / [app/eval/runner.py](../app/eval/runner.py) / [app/eval/case_store.py](../app/eval/case_store.py) / [eval/cases.yaml](../eval/cases.yaml) |
+| 配置 | [app/conf/](../app/conf/) / [.env.example](../.env.example) |
+| 部署 | [docker-compose.yml](../docker-compose.yml) / [docker-compose.itsmygo.yml](../docker-compose.itsmygo.yml) / [Dockerfile](../Dockerfile)；本地基础设施用 ItsMyGo `dev-infra/` |
 
 **提示词资产**：
 
@@ -2397,12 +2401,12 @@ Ragas/DeepEval 属于「离线指标库」，当前 gold 集与断言还没到�
 
 ### 13.3 推荐阅读顺序
 
-1. [docs/requirements.md](docs/requirements.md)：需求、范围与验收；
-2. [docs/architecture.md](docs/architecture.md)：技术选型、总体架构与决策记录；
+1. [docs/requirements.md](requirements.md)：需求、范围与验收；
+2. [docs/architecture.md](architecture.md)：技术选型、总体架构与决策记录；
 3. 本文 §0–§1：实现视角的总览；
-4. [README.md](README.md)：门面与快速开始；
+4. [README.md](../README.md)：门面与快速开始；
 5. 本文 §3–§6：两条链路与服务层；
-6. [HANDOFF.md](HANDOFF.md)：当前状态、坑、操作手册；
+6. [HANDOFF.md](../HANDOFF.md)：当前状态、坑、操作手册；
 7. [evaluation-plan.md](evaluation-plan.md)：评估指标与路线。
 
 ### 5.10 客服设置与流式输出（2026-11-07；2026-11-08 收敛为只回放最终回答）

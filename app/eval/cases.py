@@ -39,7 +39,7 @@ from app.utils.path_util import PROJECT_ROOT
 # 用例集文件（可用 --file 覆盖）
 DEFAULT_CASES_PATH = PROJECT_ROOT / "eval" / "cases.yaml"
 
-# 问题类型。前六个是**检索维度**（evaluation-plan.md §3.2），后两个是另外两个维度：
+# 问题类型。前六个是**检索维度**（docs/evaluation-plan.md §3.2），后两个是另外两个维度：
 # `sensitive` 对应教程四维度里的「安全合规」，`boundary` 是形态边界（只有产品名、空串、超长…）
 CATEGORIES = {"fact", "steps", "descriptive", "anaphora", "cross_doc", "out_of_kb",
               "sensitive", "boundary"}
@@ -380,7 +380,7 @@ def cmd_rounds(args) -> int:
         print("\n不一致的用例（先看这些是不是**规范没说清**，别急着改标注）：")
         for cid, a, b in diff:
             print(f"  · {cid}：第一轮 {sorted(a)}　第二轮 {sorted(b)}")
-    print(f"\n判据：一致率 < 90% 就先改规范再重标（见 evaluation-plan.md §3.4）\n")
+    print(f"\n判据：一致率 < 90% 就先改规范再重标（见 docs/evaluation-plan.md §3.4）\n")
     return 0 if agree >= 0.9 else 1
 
 

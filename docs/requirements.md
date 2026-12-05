@@ -2,9 +2,9 @@
 
 > **本文定位**：回答「**要解决什么问题、给谁用、做到什么程度、什么不做、怎么验收**」。
 > 选型与总体架构见 [docs/architecture.md](architecture.md)；
-> 每个节点/每层怎么实现见 [implementation.md](../implementation.md)；
+> 每个节点/每层怎么实现见 [implementation.md](implementation.md)；
 > 当前状态 / 坑 / 操作以 [HANDOFF.md](../HANDOFF.md) 为准；
-> 评估方案见 [evaluation-plan.md](../evaluation-plan.md)；
+> 评估方案见 [evaluation-plan.md](evaluation-plan.md)；
 > 部署见 [docs/deployment.md](deployment.md)；契约源码是 [proto/agent.proto](../proto/agent.proto)。
 >
 > 归并说明：原 `evolution-plan.md` 的需求、验收、里程碑、平台对接前提与范围外内容并入本文；

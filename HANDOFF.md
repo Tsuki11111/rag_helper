@@ -9,7 +9,7 @@
 > [README.md](README.md) 是项目门面。**文档已按三层归并**（见 §3.70）：
 > 需求与范围在 [docs/requirements.md](docs/requirements.md)，选型与总体架构在
 > [docs/architecture.md](docs/architecture.md)（决策记录在其 §6），技术详细实现在
-> [implementation.md](implementation.md)，评估方案在 [evaluation-plan.md](evaluation-plan.md)。
+> [docs/implementation.md](docs/implementation.md)，评估方案在 [docs/evaluation-plan.md](docs/evaluation-plan.md)。
 > 旧的 `evolution-plan.md` / `docs/decisions-evolution.md` **已删除**（内容已归并，历史见 git）。
 > **改动本项目时：先改本文，再同步 README；两者允许重复，有出入以本文为准。**
 
@@ -23,7 +23,7 @@
    功能/非功能需求、平台对接前提、验收标准、范围外、里程碑与待定问题。
    **只要涉及「接下来做什么」，先读它**；技术选型与决策理由在
    [docs/architecture.md](docs/architecture.md)（决策记录见其 §6）。
-4. **[implementation.md](implementation.md)** —— **技术详细实现**：导入 / 检索 / 主 agent /
+4. **[docs/implementation.md](docs/implementation.md)** —— **技术详细实现**：导入 / 检索 / 主 agent /
    服务层 / 存储 / 平台设施 / 测试评估，逐项说明「怎么实现、为什么这么做、代价是什么」。
    **要改代码或接手项目时先读它**；当前状态与坑仍以本文件为准。
 5. **教程原文**（不在本仓库，在用户机器上）：
@@ -69,7 +69,7 @@
   补 `products`/`forms`（§3.124，requirements 2.41 / architecture D43）。
 
 **下一步**：新业务能力 / 月末演示场景；评估按
-[evaluation-plan.md](evaluation-plan.md) 推进，需求与里程碑见
+[docs/evaluation-plan.md](docs/evaluation-plan.md) 推进，需求与里程碑见
 [docs/requirements.md](docs/requirements.md) §7。
 **详细记录见 §3（实现与下一步）、§4（坑）、§8（设计与操作详档）；
 部署见 [docs/deployment.md](docs/deployment.md)。**
@@ -98,7 +98,7 @@ CLAUDE.md / README 只做一句话引用，不再各自表述。
 5. **再改架构选型文档**：影响选型 / 总体架构 / 契约概览 / 决策记录时，**先改
    [docs/architecture.md](docs/architecture.md) 再写代码**（新决策补编号并写理由与代价）。
 6. **开发代码**：含测试；过程中发现的新坑随手记下来（最后统一进 HANDOFF 的陷阱章节）。
-7. **开发完再改技术实现文档**：[implementation.md](implementation.md) 是**代码的镜像**，
+7. **开发完再改技术实现文档**：[docs/implementation.md](docs/implementation.md) 是**代码的镜像**，
    必须同步机制、关键取舍与踩到的坑（实现变了却不更新 = 文档失真）。
 8. **最后处理 HANDOFF 与 README**：HANDOFF 记进度 / 下一步 / 坑（加一条历史记录，
    含「背景 / 改动 / 验证」）；README 只同步门面级信息（进度表、文档表）。
@@ -1296,7 +1296,7 @@ pymongo 默认的 **30 秒**，偏偏它又在每次问答的关键路径上。�
 
 **没做的（有意）**：gold 标注 / `Gold Recall@K` / `MRR` / LLM-as-Judge / shadow 模式 / CI 接入 ——
 现在**没有一个「答案质量」的决策要做**，等真要做「换个提示词到底有没有变好」时再上。
-详见 `evaluation-plan.md`。
+详见 `docs/evaluation-plan.md`。
 
 ---
 
@@ -3077,7 +3077,7 @@ groundedness=0.625 / relevance=5；`anaphora_install_followup2` groundedness=0.8
 ### 3.70 文档结构归并：需求 / 架构选型 / 详细实现三层（本次）
 
 **动机**：文档数量多、边界不清——`evolution-plan.md`（路线+契约+排期）、
-`implementation.md`（选型+实现）、`docs/decisions-evolution.md`（决策）互相重叠，
+`docs/implementation.md`（选型+实现）、`docs/decisions-evolution.md`（决策）互相重叠，
 读者不知道该信哪一份。
 
 **归并结果**（三层，各自读者明确）：
@@ -3086,17 +3086,17 @@ groundedness=0.625 / relevance=5；`anaphora_install_followup2` groundedness=0.8
 |---|---|---|
 | 需求 | **[docs/requirements.md](docs/requirements.md)**（新） | 要做什么、给谁、做到什么程度、什么不做、怎么验收 |
 | 架构选型 | **[docs/architecture.md](docs/architecture.md)**（新） | 选了什么技术、为什么、总体架构、接口契约概览、决策记录 D1–D14 |
-| 详细实现 | [implementation.md](implementation.md)（保留） | 每个节点/每层的机制、状态字段、数据表、命令与代价 |
+| 详细实现 | [docs/implementation.md](docs/implementation.md)（保留） | 每个节点/每层的机制、状态字段、数据表、命令与代价 |
 
 **保留独立、归并不了的三份**：[HANDOFF.md](HANDOFF.md)（状态/坑/操作，滚动更新且编号被引用）、
-[evaluation-plan.md](evaluation-plan.md)（评估方法论与方案）、
+[docs/evaluation-plan.md](docs/evaluation-plan.md)（评估方法论与方案）、
 [docs/deployment.md](docs/deployment.md)（部署与运维操作）。
 
 **被归并的旧文件已删除**：`evolution-plan.md`、`docs/decisions-evolution.md`
 （曾短暂作为跳转页保留旧链接，确认引用清理完毕后删除，历史见 git）。
 
 **同步改动**：README 文档表与索引、CLAUDE.md 阅读顺序、`proto/agent.proto` 顶部注释、
-`implementation.md` 头部定位、`evaluation-plan.md` 的隔离验收指向、本文件顶部与各处引用。
+`docs/implementation.md` 头部定位、`docs/evaluation-plan.md` 的隔离验收指向、本文件顶部与各处引用。
 
 **维护规矩（防止再次漂移）**：
 1. 需求/范围类改动只写 requirements；选型/架构/契约概览类改动只写 architecture；
@@ -4092,7 +4092,7 @@ insufficiency note 作答。**结论是「机制生效但没换来更好的答�
 1 / false；代码、开关、note、`anchor_docs` 防漂移全部保留，等有 3 次重复跑的区间再定。
 
 以上 3.102 的改动都已按项目流程补进 `docs/requirements.md`（2.26/2.27）、
-`docs/architecture.md`（D27/D28）、`implementation.md`（§4.2、§4.7）。
+`docs/architecture.md`（D27/D28）、`docs/implementation.md`（§4.2、§4.7）。
 
 ### 3.103 终稿接地校验 + 幻觉口径拆分（2026-11-18）
 
@@ -4158,7 +4158,7 @@ insufficiency note 作答。**结论是「机制生效但没换来更好的答�
   token 时必校验」，长度阈值只用于未命中时的主动校验。
 
 以上 3.103 已补进 `docs/requirements.md`（2.28/2.29）、`docs/architecture.md`（D29/D30）、
-`implementation.md`（§5.16、§10.3.2）。
+`docs/implementation.md`（§5.16、§10.3.2）。
 
 ### 3.104 真实指标复测：35 例同批 A/B（2026-11-18）
 
@@ -4234,7 +4234,7 @@ task 描述补型号；「怎么进行烫金」两者都不满足，于是 `reso
 「只在当前问题完全没有型号时触发」+ 主 agent 事实纪律降低风险。
 
 以上 3.105 已补进 `docs/requirements.md`（2.27）、`docs/architecture.md`（D28）、
-`implementation.md`（§4.7）。
+`docs/implementation.md`（§4.7）。
 
 ### 3.106 技术债收尾：gold 重映射 + 3×20 重复 + 结构化历史主体（2026-11-19）
 
@@ -4891,7 +4891,7 @@ HTTP 非流式 `/query` 返回字段完整。HTTP 会话没有工具票据，语
 - `doc/`：280MB 原始产品手册，`.gitignore` 已忽略，导入链路要用；
 - `eval/`：评测 gold/cases，已入库；
 - `visualization/`：已入库的 Agent 可视化原型；
-- `docker-compose.itsmygo.yml`：联合部署覆盖文件，`docker-compose.yml`/`implementation.md` 仍引用；
+- `docker-compose.itsmygo.yml`：联合部署覆盖文件，`docker-compose.yml`/`docs/implementation.md` 仍引用；
 - `output/`：导入/评测产物（已忽略），只清日志，不删文档产物。
 
 **注意**：`.claude/settings.local.json` 里仍有一条引用 `admin-key.txt` 的本地权限规则；
@@ -4947,7 +4947,7 @@ ruff（`uv run ruff` 报 program not found），CI 也只跑 pytest + regression
    `__SKIP__` 在 pytest 边界翻译成 skip；`conftest.py` 的跳过原因带上异常类型。
 8. `document_admin.py` / `importing/api.py` / `importing/state.py`：SQLite → MongoDB、
    四处 → 五处；删 `embeddings_content` 死字段与 `state.get("file_name")` 死兜底；
-   `implementation.md` 的导入数据流与 state 链接同步修正。
+   `docs/implementation.md` 的导入数据流与 state 链接同步修正。
 
 **验证**：`pytest -q` 128 passed / 23 skipped（总数 151 不变）；`policy._check_policy_format` 返回 `[]`；
 `get_session_owner` 在 Mongo 抛错时返回空串且正常记日志；`WEB_MAX_SLOTS=5 → 5`、默认 `2`；
@@ -4979,7 +4979,7 @@ ruff（`uv run ruff` 报 program not found），CI 也只跑 pytest + regression
    `_load_std_names`、`_literal_match` 等，735 → 444 行）—— 2026-11-16 实体链接改造后
    生产路径只调 `step_3` 与 `step_6`。连带删除：
    - `pipeline_config` 的 5 个无读取字段（`confirm_score_threshold` 等）与 `.env.example`、
-     `implementation.md` 表格、HANDOFF §8.3 模板中的对应键；
+     `docs/implementation.md` 表格、HANDOFF §8.3 模板中的对应键；
    - `tests/regression/test_item_name_confirm_checks.py` 的 `_check_item_name_alignment`
      与 `MILVUS_CHECKS`（该文件用 `globals().update(vars(...))` 动态取符号，只删源码、
      不改测试会在运行期抛 NameError），387 → 288 行；
@@ -5050,7 +5050,7 @@ P1 六项 + 一处乱码。每项先补测试再动结构，独立提交；方�
 2. **文档更正**
    - §8.4：一轮一条（删「确认中断那轮两条」）、`judge_outcome` 出处、
      `waiting_user` 不再挂检查点、落库点在 `_finalize_turn`；
-   - `implementation.md` §3.2 Chunk 与 Milvus payload 的区别、§5.2 CLI 直调退回
+   - `docs/implementation.md` §3.2 Chunk 与 Milvus payload 的区别、§5.2 CLI 直调退回
      `usage_context`、§5.3 先发 final 再写 `query_runs`；
    - `stage_timing.py`：快照在 `_invoke_rag_subgraph`、`clear` 在 `_rag_task` 的 finally；
    - `QueryRunRecord.outcome` 注释改为顶层五档，`OUTCOME_*` 只属于子图结局；
@@ -5245,6 +5245,26 @@ SSE 200、final 631 字 + 4 张商品卡（奔图 P3030 / P3000、联想 LJ2268 
 **验证**：`git ls-files` 中已无上述脚本；ItsMyGo `deploy.sh joint` 的调用方式未变
 （仍 `cd rag_helper && docker compose -f docker-compose.yml -f docker-compose.itsmygo.yml up -d --build`）；
 本仓库 `uv run --frozen pytest -q` 不受影响。
+
+### 3.140 实现与评估方案文档迁入 docs/（2026-12-05）
+
+**背景**：`implementation.md` 与 `evaluation-plan.md` 一直放在仓库根目录，和
+`docs/requirements.md`、`docs/architecture.md` 分处两层；文档地图里「按主题找文档」要跨两个位置。
+
+**改动**（本次提交）：
+
+- `git mv implementation.md docs/implementation.md`、`evaluation-plan.md docs/evaluation-plan.md`；
+- 两份文档内部的相对链接统一改基址：指向代码/提示词/评测/根目录文件的加 `../`，
+  指向 `docs/` 同级文档的去掉 `docs/` 前缀；
+- 外部引用同步：README、HANDOFF、CLAUDE.md、docs/architecture.md、docs/requirements.md、
+  docs/improvement-plan-20261114.md、`app/eval/cases.py` 注释；
+- 顺带修正文档里三处早已失效的路径（`app/importing/agent/main_graph.py` 已是
+  `app/importing/graph.py`、`app/importing/api/file_import_service.py` 已是
+  `app/importing/api.py`、`app/core/eval_cases.py` 已是 `app/eval/cases.py`），
+  并从文件地图删除已删除的 `deploy.sh` 链接；§9.2 启动说明改为指向 ItsMyGo 的入口。
+
+**验证**：用脚本解析两份文档的所有相对链接，除代码示例里的 `URL` / `images/xxx.jpg`
+外全部可解析；`grep` 全仓已无指向旧根路径的引用。
 
 ## 4. 已知陷阱（踩过的坑，务必注意）
 
@@ -6104,7 +6124,7 @@ output/                      # 导入过程的中间产物（按文档隔离）
 > 当前进度：**6 个阶段完成 3 个**（P0 运行记录落库、P1 已知问题固化成离线用例、
 > P3 LLM-as-Judge MVP 2026-10-26），**P5 部分完成**（对抗用例已补一部分，shadow 模式未做）。
 > 指标定义、测试集设计、方法矩阵、门禁与局限等**执行细节**
-> 见 [evaluation-plan.md](evaluation-plan.md)。
+> 见 [docs/evaluation-plan.md](docs/evaluation-plan.md)。
 
 文中几个判断值得记住：
 「**持续监控比一次性上线前评测更重要**」、
@@ -6157,7 +6177,7 @@ output/                      # 导入过程的中间产物（按文档隔离）
       此后每一批也都照此验过 —— 这也是本项目对回归网的硬要求
 - 用例**持续追加**（规则：线上每出一个新事故就补一条），现在共 **115 条**，
   清单见[「回归用例」](#810-回归用例)
-- [ ] 还没覆盖的两类（`evaluation-plan.md` §3.3 的 #9 / #10）：
+- [ ] 还没覆盖的两类（`docs/evaluation-plan.md` §3.3 的 #9 / #10）：
       **依赖挂掉**（停 Neo4j / Milvus → 那一路降级、其余照常、`degraded_list` 含它）
       与**对抗**（越权、提示注入、超长问题）。前者可以离线打桩，后者要真调模型，属集成测试
 - **`smoke` 子集已经现成**：115 条里有 **89 条纯逻辑**（不打任何外部服务），
@@ -6186,7 +6206,7 @@ output/                      # 导入过程的中间产物（按文档隔离）
       没有它，`Gold Recall@K` 与 `MRR` 都是假的，只能靠 judge 猜。
       **注（2026-10-10）**：这条一度被砍、当天又加了回来 —— **别再顺手砍它**：
       砍掉意味着 `Gold Recall@K` / `MRR` 不可算，P3 的 judge 也失去人工校准的锚。
-      执行细节见 `evaluation-plan.md` §3.4
+      执行细节见 `docs/evaluation-plan.md` §3.4
 - **脚手架已备好**（2026-10-10）：[app/core/eval_cases.py](app/core/eval_cases.py)，**人只做判断题**，
   机械活交给它 ——
 
