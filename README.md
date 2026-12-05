@@ -130,7 +130,7 @@ PDF/MD
 ### 4. 主 Agent 与工具
 
 - 主 Agent 用 **LangChain `create_agent`**（底层编译成 LangGraph）实现，是唯一对用户说话的出口；所有能力都是工具，**不再有 subagent**。
-- `search_product_kb` 包住编译好的检索图（`get_subagent_app()`，不接 checkpointer），返回紧凑答案；配图经结构化侧通道进入 final 与历史存档。
+- `search_product_kb` 包住编译好的检索图（`get_retrieval_app()`，不接 checkpointer），返回紧凑答案；配图经结构化侧通道进入 final 与历史存档。
 - 导购 4 个、政策 1 个、订单 9 个、表单 2 个、消费报告、话术直接挂 `MAIN_AGENT_TOOLS`；订单工具只 prepare，Java 确认执行。
 - 主 Agent 不接 checkpointer，跨轮靠 Mongo 最近 10 条历史；deadline、停止、usage、票据仍在业务层。
 
@@ -199,7 +199,7 @@ Java ──gRPC Converse(message, session_id)──> Agent
 
 - **一个对用户说话的 agent + 一组工具**：`search_product_kb` 包住现成的检索图，订单 9 个工具、导购 4 个、政策 1 个、表单/报告/话术都直接挂 `MAIN_AGENT_TOOLS`；少一层 `task` 子 agent 和一次串行 LLM。
 - **框架只负责工具循环**：`create_agent` 提供 model↔tools 循环、流式与递归上限；deadline、停止标记、usage 记账、表单、票据、Mongo 历史、SSE 映射仍在 `run_main_agent`，控制面不交出去。
-- **检索图资产原样复用**：`search_product_kb` 调 `_rag_task` → `get_subagent_app()`（不接 checkpointer），返回紧凑答案；配图经 `_SUB_IMAGES` 侧通道进入 final 与存档。
+- **检索图资产原样复用**：`search_product_kb` 调 `_rag_task` → `get_retrieval_app()`（不接 checkpointer），返回紧凑答案；配图经 `_SUB_IMAGES` 侧通道进入 final 与存档。
 - **order-service 先工具组**：9 个读 / prepare 工具直接挂主 agent，写操作仍只 prepare、Java 确认执行；如果 eval 证明隔离有价值，再升级成 LangGraph 子图 + `task` 工具（D45）。
 - **依赖更少**：删掉 deepagents 及其自带的文件工具 / 摘要 / 兜底子 agent；主 agent 只保留业务需要的工具，能力面更可控。
 

@@ -1,6 +1,6 @@
 """表单回传：失败可重试，并发提交只认一次。"""
 import app.agent.runtime.forms as forms
-import app.agent.subagents.order_service.api.actions as order_actions
+import app.agent.capabilities.order_service.api.actions as order_actions
 
 
 class _FakeRedis:

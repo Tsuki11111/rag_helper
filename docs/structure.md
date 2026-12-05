@@ -3,7 +3,7 @@
 > 目标：让「对话智能体 / 导入 ETL / 评测 / 基础设施」边界清晰，新人能按目录判断代码该放哪。
 > **本文是结构权威**；与 HANDOFF/README 冲突时以本文为准，状态与坑以 HANDOFF 为准。
 
-## 1. 当前目录（2026-11-22）
+## 1. 当前目录（2026-12-05）
 
 ```text
 app/
@@ -21,7 +21,7 @@ app/
       events.py / forms.py / stream_buffer.py / tool_context.py / tool_errors.py
     api/                    # 对外 HTTP/gRPC 适配（query / grpc / eval / proto）
     tools/                  # 仅主 agent 直接挂载的共享工具（report / tone_faq）
-    subagents/
+    capabilities/           # 主 agent 挂载的能力包（原 subagents/，2026-12-05 更名）
       product_kb/           # 产品知识库 RAG 图（图型特例）
         application/        # graph / product_resolver / nodes
         domain/             # state / outcome
@@ -65,7 +65,7 @@ entrypoints → agent / importing / eval → clients / conf / lm / core / utils
 - `entrypoints` 不写业务；业务模块不 import 入口模块。
 - `app/clients` 只做外部 IO，**不 import agent / importing / eval**。
 - `app/conf` 不 import 业务；业务只使用配置对象，不直接读环境变量。
-- **子智能体 / 工具域之间不直接互相 import**：跨域能力放 `app/clients` 或由主 agent 编排。
+- **能力包之间不直接互相 import**：跨域能力放 `app/clients` 或由主 agent 编排。
   - 例外：`product_kb` 是图型特例，节点直接依赖 `app/clients` / `app/lm`；
     `_rag_task` 因依赖本轮 ContextVar 仍留在 `runtime/main_agent.py`。
 - 兼容 shim 只允许「旧路径 → 新路径」单向转发；新增代码禁止引用旧路径。
@@ -76,11 +76,12 @@ entrypoints → agent / importing / eval → clients / conf / lm / core / utils
   `api/*` 只做模型工具适配 → `application/*` 业务服务 →
   `domain/*` DTO/state/Protocol 端口 → `infrastructure/*` 具体外部实现。
   2026-12-05 D45 起不再有声明式 subagent 包装（`agent.py` 已删除），
-  工具由主 agent 直接挂载。
+  能力包只导出图或工具，由主 agent 直接挂载。
 - **图型域**（product-kb）：`application/graph|nodes` 是 LangGraph 直接调用的函数，
   `domain/state|outcome` 是状态与结局；不强行搬 Java 的 getter/setter/Factory。
 - `api/tools.py` 只做参数收敛、默认值、错误转文案；业务规则不得写在这里。
-- `application` 只依赖 `domain` 端口；具体实现由 `agent.py`/`api` 组合根注入。
+- `application` 只依赖 `domain` 端口；具体实现由 `api/tools.py` 或模块级组合根注入
+  （如检索图的 `get_retrieval_app()`）。
 - 服务端口配置在 `app/conf/service_config.py`；注意 `RAG_*_PORT` 是 compose 宿主机映射，
   不是进程内部监听端口。
 
@@ -109,10 +110,13 @@ entrypoints → agent / importing / eval → clients / conf / lm / core / utils
 - 日志统一 `app/core/logger.py`；生产路径不直接 `print`。
 - 工具错误使用 `app/agent/runtime/tool_errors.py` 的 `ToolError`，API 边界统一转用户文案。
 
-## 7. 已完成的治理（2026-11-22）
+## 7. 已完成的治理（2026-11-22，持续更新）
 
 - 所有提示词在 `prompts/`，代码通过 `load_prompt` 读取。
-- 四个域（主 Agent 工具 / 工具组）统一 `agent/api/application/domain/infrastructure` 骨架；配置在 `app/conf`。
+- 四个能力包（`product_kb` 检索图 + `product_guide` / `order_service` / `policy_agent` 工具组）
+  统一 `api/application/domain/infrastructure` 骨架；配置在 `app/conf`。
+- 2026-12-05 D45 更名：`app/agent/subagents/` → `app/agent/capabilities/`，
+  检索图访问器 `get_subagent_app()` → `get_retrieval_app()`，与「单 Agent + 工具」架构对齐。
 - `its_mygo_client` / `policy_repository` 已上移到 `app/clients`，切断工具域互相 import。
 - product-guide 的 `get_user_profile` 已移入 `product_guide/infrastructure`。
 - order-service 的查询/动作业务已移入 `application`，`api` 只保留工具适配。

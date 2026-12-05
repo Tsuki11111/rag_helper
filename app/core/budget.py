@@ -73,7 +73,7 @@ def remaining_wall_clock() -> float | None:
     acc = ctx.get("acc")
     if wall_clock is None or acc is None:
         return None
-    # 子图（RAG subagent）会嵌套一层 usage_context、换一个新的 acc，started_at 变成
+    # 子图（RAG 检索图）会嵌套一层 usage_context、换一个新的 acc，started_at 变成
     # 子调用的开始时刻。整轮预算必须从**本轮入口**算 —— 入口把它写进 turn_started_at，
     # 子图里合并上下文时会保留（bind_context 是合并语义）
     started_at = ctx.get("turn_started_at") or acc.started_at or time.time()
@@ -84,7 +84,7 @@ def _check_remaining_wall_clock() -> list:
     """
     离线自测：剩余预算从**整轮起点**算，不被子图嵌套的 acc 重置（纯逻辑）
 
-    检索循环的重试判断依赖它：子图（RAG subagent）会换一个新的 `acc`，
+    检索循环的重试判断依赖它：子图（RAG 检索图）会换一个新的 `acc`，
     它的 `started_at` 是子调用开始时刻；若这里误用 acc.started_at，
     一次已经跑了 100 秒的问答会被当成「刚刚开始」，预算保护形同虚设。
 

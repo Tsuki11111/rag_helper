@@ -45,11 +45,11 @@ CASES = [
     # 2026-10-11 从退役的 node_ask_user 挪到 confirm 节点 —— 无状态化后用户手填的名字
     # 由主 agent 组织进新一轮任务，对齐在 confirm 发生
     ("产品实体解析：别名/型号/部件/未知",
-     "app.agent.subagents.product_kb.application.product_resolver", "_check_product_resolver", ""),
+     "app.agent.capabilities.product_kb.application.product_resolver", "_check_product_resolver", ""),
     ("重排：本地必在榜、联网封顶",
-     "app.agent.subagents.product_kb.application.nodes.node_rerank", "_check_local_priority", ""),
+     "app.agent.capabilities.product_kb.application.nodes.node_rerank", "_check_local_priority", ""),
     ("RRF 融合不重复、多路命中累加",
-     "app.agent.subagents.product_kb.application.nodes.node_rrf", "_check_fusion", ""),
+     "app.agent.capabilities.product_kb.application.nodes.node_rrf", "_check_fusion", ""),
     ("BM25 检索：排序、型号与产品过滤",
      "app.lm.bm25_utils", "_check_bm25_ranking", ""),
     # 无状态化（2026-10-12）：会话历史读写归主 agent，切分用例继续守切片本身
@@ -66,17 +66,17 @@ CASES = [
     # 检索循环（2026-10-20）：下面三条分别守「不无限循环」「改写不跑偏」「预算起点不被重置」。
     # 接线用例已迁到 tests/unit/test_graph_checks.py。
     ("检索循环：路由与证据回落",
-     "app.agent.subagents.product_kb.application.nodes.node_retrieval_gate",
+     "app.agent.capabilities.product_kb.application.nodes.node_retrieval_gate",
      "_check_gate_routing_and_evidence", ""),
     ("检索循环：改写词硬约束",
-     "app.agent.subagents.product_kb.application.nodes.node_query_rewrite",
+     "app.agent.capabilities.product_kb.application.nodes.node_query_rewrite",
      "_check_rewrite_guard", ""),
     ("检索循环：整轮预算起点不被子图重置",
      "app.core.budget", "_check_remaining_wall_clock", ""),
     # 运行记录（query_runs，评测轨道的输入）：一条纯逻辑判结局映射，一条真跑一遍
     # run_query_graph（打桩图）确认记录**确实落库** —— 后者守的是调用点，不是函数
     ("状态→结局的映射与优先序",
-     "app.agent.subagents.product_kb.domain.outcome", "_check_outcome_mapping", ""),
+     "app.agent.capabilities.product_kb.domain.outcome", "_check_outcome_mapping", ""),
     # 步骤序号图过滤（2026-10-20 用户反馈）：HAK 180 的蓝色圆形数字徽标
     # 被视觉模型描述成「操作步骤序号」，进入切片与图片目录。判定 + 答案侧兜底各一条
     ("步骤序号图判定（宁漏勿错）",
@@ -118,7 +118,7 @@ CASES = [
     # M7：订单查询接 Java 真实接口 —— 守「无票据不发请求」「票据/参数正确」
     # 「返回格式化不含 PII」「服务不可用时降级不抛」
     ("订单查询：票据与格式化",
-     "app.agent.subagents.order_service.api.query", "_check_order_service_tools", ""),
+     "app.agent.capabilities.order_service.api.query", "_check_order_service_tools", ""),
     # M9/M10：下单/退款草稿工具 —— 守「无票据不发请求」「参数正确」
     # 「草稿口径是尚未执行」「业务错误可读」
     # 知识图谱总开关：默认关闭时不建连，所有入口短路
@@ -126,22 +126,22 @@ CASES = [
      "app.clients.neo4j_clients", "_check_neo4j_switch", ""),
     # M9 二期：下单确认内部事件 —— Java 建单后 agent 写一条成功回复
     ("下单确认回复",
-     "app.agent.subagents.order_service.application.graphs.order_confirmed",
+     "app.agent.capabilities.order_service.application.graphs.order_confirmed",
      "_check_order_confirmed_reply", ""),
     # M8：催发货执行图 —— agent 调 Java 发送工具，再写「完成/失败 + 代商家致歉」
     ("催发货执行图",
-     "app.agent.subagents.order_service.application.graphs.shipment",
+     "app.agent.capabilities.order_service.application.graphs.shipment",
      "_check_urge_shipment_graph", ""),
     # M8 二期：催退款执行图 —— 退款中订单催商家处理退款
     ("催退款执行图",
-     "app.agent.subagents.order_service.application.graphs.refund",
+     "app.agent.capabilities.order_service.application.graphs.refund",
      "_check_urge_refund_graph", ""),
     # M11/M13：导购子 agent + 语义索引 + 商品卡片存档
     ("导购工具：搜索/语义回退/分类",
-     "app.agent.subagents.product_guide.application.product_guide_service",
+     "app.agent.capabilities.product_guide.application.product_guide_service",
      "_check_product_guide_tools", ""),
     ("商品语义索引：排序/缓存/降级",
-     "app.agent.subagents.product_guide.application.semantic_search_service",
+     "app.agent.capabilities.product_guide.application.semantic_search_service",
      "_check_product_semantic_index", ""),
     # 知识缺口闭环（2026-11-06）：口径/注入剔除/去重计数/产品归因、聚类降级、
     # 周报与草稿的「待人工核实」标记、状态读写。前三条纯逻辑，最后一条要 Mongo
@@ -167,10 +167,10 @@ CASES = [
     ("客服话术库：Milvus 检索（需已导入）",
      "app.agent.tools.tone_faq", "_check_tone_faq_retrieval", "milvus"),
     ("平台政策库：排版与降级",
-     "app.agent.subagents.policy_agent.application.policy_service",
+     "app.agent.capabilities.policy_agent.application.policy_service",
      "_check_policy_format", ""),
     ("用户画像工具：排版与降级",
-     "app.agent.subagents.product_guide.infrastructure.profile_tools", "_check_user_profile_tool", ""),
+     "app.agent.capabilities.product_guide.infrastructure.profile_tools", "_check_user_profile_tool", ""),
     ("平台政策库：Milvus 检索（需已导入）",
      "app.clients.policy_repository",
      "_check_policy_retrieval", "milvus"),
@@ -295,7 +295,7 @@ def _check_config_boundary() -> list:
     }
     targets = [
         root / "app/clients",
-        root / "app/agent/subagents",
+        root / "app/agent/capabilities",
         root / "app/agent/api",
         root / "app/importing",
     ]

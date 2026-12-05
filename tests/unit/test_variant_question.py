@@ -1,5 +1,5 @@
 """规格已识别时不再重复追问。"""
-from app.agent.subagents.product_kb.application.nodes.node_item_name_confirm import (
+from app.agent.capabilities.product_kb.application.nodes.node_item_name_confirm import (
     step_6_check_confirmation,
 )
 

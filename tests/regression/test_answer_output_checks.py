@@ -9,7 +9,7 @@ import uuid
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-import app.agent.subagents.product_kb.application.nodes.node_answer_output as _nao
+import app.agent.capabilities.product_kb.application.nodes.node_answer_output as _nao
 
 globals().update({k: v for k, v in vars(_nao).items() if not k.startswith("__")})
 
@@ -283,7 +283,7 @@ def _check_prompt_leak_guard_wired() -> list:
     :return: 问题描述列表，空表示通过
     """
     from app.clients.mongo_history_clients import get_history_mongo_tool, get_recent_messages
-    from app.agent.subagents.product_kb.domain.state import create_query_default_state
+    from app.agent.capabilities.product_kb.domain.state import create_query_default_state
     from app.utils.task_utils import clear_task
 
     class _Resp:

@@ -3,7 +3,7 @@ LangGraph 检查点存储器（MongoDB）
 
 给需要「中断 / 续跑」的图（导入图、评测）接上 checkpointer，让图能把中间状态存下来 ——
 这是「图因缺信息**主动中断**、等用户回答后从断点继续」的前置能力（`interrupt()` 离了 checkpointer 根本不生效）。
-查询图 2026-10-11 起已无状态化，只保留不接 saver 的 subagent 编译版。
+查询图 2026-10-11 起已无状态化，只保留不接 saver 的工具编译版。
 
 选 MongoDB 而不是本地文件：项目本来就有 mongo 容器与 `MONGO_DB_NAME`，不新增服务；
 `MongoDBSaver` 还自带 TTL，省得自己写清理。

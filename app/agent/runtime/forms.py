@@ -239,7 +239,7 @@ def dispatch_form_result(form_id: str, values: Dict[str, str],
             return {"ok": False, "kind": "duplicate", "form": form,
                     "answer": "这张表单正在处理或已经提交过了，请勿重复提交。"}
         # 局部导入：避免 main_agent ↔ order_actions 的循环依赖
-        from app.agent.subagents.order_service.api.actions import prepare_refund
+        from app.agent.capabilities.order_service.api.actions import prepare_refund
         from app.agent.runtime.tool_errors import is_failure_text
         try:
             text = prepare_refund(order_no, reason=reason)
@@ -318,7 +318,7 @@ def _check_forms_roundtrip() -> list:
         _FORMS.reset(real_bucket)
 
     # 回传：直接调工具（打桩 prepare_refund，验证参数是表单里的 reason）
-    import app.agent.subagents.order_service.api.actions as oa
+    import app.agent.capabilities.order_service.api.actions as oa
     real_prepare = oa.prepare_refund
     calls = []
 

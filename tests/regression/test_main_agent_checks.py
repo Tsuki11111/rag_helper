@@ -531,7 +531,7 @@ def _check_rag_tool_images_channel() -> list:
     imgs = [{"url": "http://example.invalid/a.jpg", "caption": "打开支架盖"},
             {"url": "http://example.invalid/b.jpg", "caption": "插入烫金膜盒"}]
 
-    class _FakeSubApp:
+    class _FakeRetrievalApp:
         """假检索图：只回一份带图注的结果"""
 
         def invoke(self, state, *a, **k):
@@ -558,9 +558,9 @@ def _check_rag_tool_images_channel() -> list:
     col = get_history_mongo_tool().db["chat_message"]
     col.delete_many({"session_id": sid})
     real_get = _ma._get_agent
-    real_sub = _ma.get_subagent_app
+    real_retrieval = _ma.get_retrieval_app
     _ma._get_agent = lambda: _FakeAgent()
-    _ma.get_subagent_app = lambda: _FakeSubApp()
+    _ma.get_retrieval_app = lambda: _FakeRetrievalApp()
     try:
         result = run_main_agent(sid, "自测：配图通道", on_event=events.append)
 
@@ -589,7 +589,7 @@ def _check_rag_tool_images_channel() -> list:
         problems.append(f"跑配图通道时抛异常：{type(e).__name__}: {e}")
     finally:
         _ma._get_agent = real_get
-        _ma.get_subagent_app = real_sub
+        _ma.get_retrieval_app = real_retrieval
         try:
             col.delete_many({"session_id": sid})
             get_query_run_tool().collection.delete_many({"session_id": sid})
@@ -613,7 +613,7 @@ def _check_web_toggle_wired() -> list:
 
     captured: dict = {}
 
-    class _FakeSubApp:
+    class _FakeRetrievalApp:
         def invoke(self, state, *a, **k):
             captured["state_flag"] = state.get("enable_web_search")
             return {"answer": "x", "images": [], "web_only": False,
@@ -632,9 +632,9 @@ def _check_web_toggle_wired() -> list:
     col = get_history_mongo_tool().db["chat_message"]
     col.delete_many({"session_id": sid})
     real_get = _ma._get_agent
-    real_sub = _ma.get_subagent_app
+    real_retrieval = _ma.get_retrieval_app
     _ma._get_agent = lambda: _FakeAgent()
-    _ma.get_subagent_app = lambda: _FakeSubApp()
+    _ma.get_retrieval_app = lambda: _FakeRetrievalApp()
     try:
         result = run_main_agent(sid, "自测：联网开关", enable_web_search=False)
         if captured.get("ctx_flag") is not False:
@@ -651,7 +651,7 @@ def _check_web_toggle_wired() -> list:
         problems.append(f"跑联网开关接线时抛异常：{type(e).__name__}: {e}")
     finally:
         _ma._get_agent = real_get
-        _ma.get_subagent_app = real_sub
+        _ma.get_retrieval_app = real_retrieval
         try:
             col.delete_many({"session_id": sid})
             get_query_run_tool().collection.delete_many({"session_id": sid})
@@ -852,7 +852,7 @@ def _check_rag_task_outcome_shape() -> list:
 
     current = {"final": final}
 
-    class _FakeSubApp:
+    class _FakeRetrievalApp:
         def invoke(self, state, *a, **k):
             return dict(current["final"])
 
@@ -878,8 +878,8 @@ def _check_rag_task_outcome_shape() -> list:
     }
 
     problems = []
-    real_sub = _ma.get_subagent_app
-    _ma.get_subagent_app = lambda: _FakeSubApp()
+    real_retrieval = _ma.get_retrieval_app
+    _ma.get_retrieval_app = lambda: _FakeRetrievalApp()
     try:
         for capture in (False, True):
             bucket: list = []
@@ -951,7 +951,7 @@ def _check_rag_task_outcome_shape() -> list:
     except Exception as e:
         problems.append(f"跑 _rag_task 结局采集时抛异常：{type(e).__name__}: {e}")
     finally:
-        _ma.get_subagent_app = real_sub
+        _ma.get_retrieval_app = real_retrieval
     return problems
 
 
@@ -975,7 +975,7 @@ def _check_invoke_rag_subgraph_accounting() -> list:
     problems = []
     seen_node: dict = {}
 
-    class _FakeSubApp:
+    class _FakeRetrievalApp:
         def invoke(self, state, *a, **k):
             seen_node["node"] = current_context().get("node")
             stage_timing.record(sid, "node_fake", time.perf_counter())
@@ -985,8 +985,8 @@ def _check_invoke_rag_subgraph_accounting() -> list:
             return {"answer": "x", "images": [], "reranked_docs": []}
 
     sid = "selftest_invoke_accounting"
-    real_sub = _ma.get_subagent_app
-    _ma.get_subagent_app = lambda: _FakeSubApp()
+    real_retrieval = _ma.get_retrieval_app
+    _ma.get_retrieval_app = lambda: _FakeRetrievalApp()
     stage_timing.start(sid)
     try:
         # ① 无父累加器：独立账
@@ -1033,7 +1033,7 @@ def _check_invoke_rag_subgraph_accounting() -> list:
     except Exception as e:
         problems.append(f"跑记账路径时抛异常：{type(e).__name__}: {e}")
     finally:
-        _ma.get_subagent_app = real_sub
+        _ma.get_retrieval_app = real_retrieval
         stage_timing.clear(sid)
     return problems
 

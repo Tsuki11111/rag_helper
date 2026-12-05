@@ -2,7 +2,7 @@
 import httpx
 import pytest
 
-import app.agent.subagents.order_service.api.actions as _aa
+import app.agent.capabilities.order_service.api.actions as _aa
 
 globals().update({k: v for k, v in vars(_aa).items() if not k.startswith("__")})
 

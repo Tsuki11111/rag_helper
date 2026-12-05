@@ -1,5 +1,5 @@
 """检索缓存：键必须带知识库版本与联网开关；降级重排不得写缓存。"""
-import app.agent.subagents.product_kb.application.nodes.node_rerank as nr
+import app.agent.capabilities.product_kb.application.nodes.node_rerank as nr
 
 
 def _state(**overrides):

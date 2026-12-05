@@ -43,17 +43,17 @@ from app.agent.runtime.forms import (
     reset_forms_token,
 )
 from app.conf.minio_config import normalize_image_url
-from app.agent.subagents.order_service.application.graphs.shipment import run_urge_shipment
-from app.agent.subagents.order_service.application.graphs.refund import run_urge_refund
-from app.agent.subagents.order_service.application.graphs.order_confirmed import (
+from app.agent.capabilities.order_service.application.graphs.shipment import run_urge_shipment
+from app.agent.capabilities.order_service.application.graphs.refund import run_urge_refund
+from app.agent.capabilities.order_service.application.graphs.order_confirmed import (
     run_order_confirmed,
 )
-from app.agent.subagents.order_service.api.tools import ORDER_TOOLS
-from app.agent.subagents.policy_agent.api.tools import search_platform_policy
-from app.agent.subagents.product_guide.api.tools import PRODUCT_GUIDE_TOOLS
+from app.agent.capabilities.order_service.api.tools import ORDER_TOOLS
+from app.agent.capabilities.policy_agent.api.tools import search_platform_policy
+from app.agent.capabilities.product_guide.api.tools import PRODUCT_GUIDE_TOOLS
 from app.agent.tools.report_tools import get_consumption_report
 from app.agent.tools.tone_faq import search_tone_faq
-from app.agent.subagents.product_guide.infrastructure.card_sink import (
+from app.agent.capabilities.product_guide.infrastructure.card_sink import (
     reset_product_cards,
     set_product_cards,
 )
@@ -92,13 +92,13 @@ from app.core.logger import logger
 from app.core.request_context import bind_context, raw_context, reset_context
 from app.core.usage_tracker import usage_context
 from app.lm.lm_utils import get_llm_client
-from app.agent.subagents.product_kb.application.graph import get_subagent_app
-from app.agent.subagents.product_kb.application.product_resolver import resolve_product
-from app.agent.subagents.product_kb.domain.outcome import (
+from app.agent.capabilities.product_kb.application.graph import get_retrieval_app
+from app.agent.capabilities.product_kb.application.product_resolver import resolve_product
+from app.agent.capabilities.product_kb.domain.outcome import (
     clarify_fallback_text,
     judge_outcome,
 )
-from app.agent.subagents.product_kb.domain.state import from_messages
+from app.agent.capabilities.product_kb.domain.state import from_messages
 from app.utils.task_utils import (
     clear_active_run,
     clear_task,
@@ -208,14 +208,14 @@ def _invoke_rag_subgraph(state_in: dict, sid: str) -> tuple:
         usage_mark = parent_acc.mark()
         token = bind_context(node="rag_subagent")
         try:
-            final = get_subagent_app().invoke(state_in)
+            final = get_retrieval_app().invoke(state_in)
             stage_ms = stage_timing.snapshot(sid)
         finally:
             reset_context(token)
         sub_usage = parent_acc.since(usage_mark)
     else:
         with usage_context(session_id=sid, node="rag_subagent") as child_acc:
-            final = get_subagent_app().invoke(state_in)
+            final = get_retrieval_app().invoke(state_in)
             stage_ms = stage_timing.snapshot(sid)
             sub_usage = child_acc.summary()
     return final, stage_ms, sub_usage
@@ -298,8 +298,8 @@ def _rag_task(payload: dict) -> dict:
 
     三条刻意的约定：
     - `is_stream=False`：检索图没有 SSE 队列，流式分支只会推给空气
-    - 用 `get_subagent_app()`（**不带 checkpointer** 的编译版）：主 agent 不接 saver，
-      检索图也不需要跨轮恢复；函数名保留历史叫法，避免动图资产
+    - 用 `get_retrieval_app()`（**不带 checkpointer** 的编译版）：主 agent 不接 saver，
+      检索图也不需要跨轮恢复
     - 复用父累加器：账目与日志归因到这次工具调用；子图记账同时并入整轮账本
       （没有父累加器时退回独立 `usage_context`）；session 是临时的，
       跑完 `clear_task` 清掉进度记录

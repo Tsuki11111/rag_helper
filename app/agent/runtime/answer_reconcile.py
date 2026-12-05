@@ -1,7 +1,7 @@
 """终稿对账：子调用回传的配图/商品按最终回复裁剪、合并。"""
 import re
 
-from app.agent.subagents.product_kb.application.nodes.node_answer_output import CITE_NUM_RE
+from app.agent.capabilities.product_kb.application.nodes.node_answer_output import CITE_NUM_RE
 from app.core.logger import logger
 
 NODE_NAME = "main_agent"
