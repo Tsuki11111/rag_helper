@@ -18,7 +18,8 @@
 - **产品名**：买小购，隶属「一次买够」平台；仓库 / 包名仍为 `rag_helper` / `rag-helper`。
 - **是什么**：一次买够平台的客服智能体——以平台「产品使用文档」（说明书、用户手册）为知识底座，
   叠加商品导购、订单与物流查询、下单/退款/催办等业务动作，经 gRPC 接入 Java 单体 ItsMyGo。
-- **运行形态（2026-11-06 变更）**：**只支持与平台 ItsMyGo 联合启动**（`./deploy.sh joint`）。
+- **运行形态（2026-11-06 变更）**：**只支持与平台 ItsMyGo 联合启动**（入口在 ItsMyGo 仓库：
+  开发 `npm run dev:joint`，演示 `./deploy.sh joint`；本仓库不提供启动/部署脚本）。
   本仓库**不再提供任何自用页面**（聊天 `chat.html` / 导入 `import.html` / 评测台 `eval.html` 均删除），
   用户界面与管理界面全部由平台侧提供；本服务只保留 gRPC 与管理端 HTTP 接口。**单栈启动模式已移除。**
   非真实运营，但对 Java 侧走真实链路。
@@ -1015,7 +1016,8 @@ CI 起 Milvus 容器（Milvus 集成用例在 CI 自动 SKIP）。
 
 ### 3.6 可运维性
 
-- **唯一启动形态是与 ItsMyGo 联合部署**（`./deploy.sh joint`），含首次初始化：
+- **唯一启动形态是与 ItsMyGo 联合部署**（入口在 ItsMyGo 仓库，见其 `deploy.sh joint` /
+  `npm run dev:joint`；本仓库不提供启动脚本），含首次初始化：
   建桶、建库建集合、写密钥；**单栈启动模式已移除**；
 - 健康检查 `/health`；日志双格式（人读 + JSONL，带 `trace_id` / `node` 可归因）；
 - 部署细节见 [docs/deployment.md](deployment.md)。

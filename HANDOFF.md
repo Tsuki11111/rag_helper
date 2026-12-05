@@ -405,14 +405,15 @@ mongorestore --archive=/tmp/kb002.archive --nsFrom="kb002.*" --nsTo="rag_helper.
 | `Dockerfile` | Python 3.12-slim + pip 安装 uv 0.9.5（`PIP_INDEX_URL` 可换源），`uv sync --frozen --no-dev`，三个服务共用 |
 | `docker-compose.yml` | Mongo / Redis / MinIO / Milvus(etcd) / 三个 agent / `minio-init` / `collections-init` / `agent-key-init` |
 | `docker-compose.itsmygo.yml` | 联合部署覆盖：接入 `its-my-go-net`，加 `rag-agent` / `rag-import` 别名，改 Java 回调地址 |
-| `deploy.sh` / `deploy.ps1` | **轻量转发**：`joint` / `down` 转给 ItsMyGo 的联合入口；`logs` / `status` / `reset` 管本仓容器（2026-11-07 收归） |
-| `package.json` + `scripts/npm-deploy.mjs` | 仓库根 npm 转发入口（零依赖，按平台转给 `deploy.sh` / `deploy.ps1`） |
+| ~~`deploy.sh` / `deploy.ps1`~~ | **已删除（2026-12-05）**：启动/部署统一由 ItsMyGo 管理 |
+| ~~`package.json` + `scripts/npm-deploy.mjs`~~ | **已删除（2026-12-05）**：本仓库不再有 npm 入口 |
 
-**一键入口（2026-11-07 起收归 ItsMyGo 维护）**：
+**一键入口（全部在 ItsMyGo 仓库）**：
 - 演示联合：在 ItsMyGo 仓执行 `./deploy.sh joint`（Windows `.\deploy.ps1 joint` / `npm run deploy:joint`）；
 - 开发联合：在 ItsMyGo 仓执行 `npm run dev:joint`（dev-infra 中间件 + 两边本机进程）；
-- 本仓 `deploy.sh joint` 只做转发；定位 ItsMyGo 用 `ITS_MYGO_DIR` → `.itsmygo-dir` → 同级 `../ItsMyGo`；
-- `up` 与 `joint`、`joint-down` 与 `down` 仍是兼容别名；**单栈模式已删除**。
+- 本仓库**没有任何启动/部署脚本**（2026-12-05 删除 `deploy.sh` / `deploy.ps1` / `package.json` /
+  `scripts/dev-joint.mjs` / `scripts/npm-deploy.mjs` / `.itsmygo-dir`），只保留 compose 定义与 Dockerfile；
+- 排查时可手工 `docker compose -f docker-compose.yml -f docker-compose.itsmygo.yml up -d --build`。
 
 **端口**（默认避开 ItsMyGo 与本机共用容器，全部可用 `.env` 覆盖）：
 
@@ -5225,6 +5226,25 @@ upstream，调用方不再跟着改。
 说明 nginx 的 `/internal` 路由与后端链路正常；9090 `/api/health` 200。
 端到端（2026-12-05）：经 9090 `POST /api/agent/converse` 问「推荐一款打印机，预算一千以内」，
 SSE 200、final 631 字 + 4 张商品卡（奔图 P3030 / P3000、联想 LJ2268 / Z2），无兜底话术。
+
+### 3.139 启动/部署脚本全部移除，统一归 ItsMyGo（2026-12-05）
+
+**背景**：同一个启动/部署动作在本仓库还留着三个入口（`package.json` + `scripts/npm-deploy.mjs`
+的 npm 转发、`deploy.sh` / `deploy.ps1` 的轻量转发、开发用的 `scripts/dev-joint.mjs`），
+容易漂移：本仓库的 dev-joint 曾长期按旧的 8080/旧入口路径启动，与 ItsMyGo 的实际拓扑不一致。
+
+**改动**（本次提交）：
+
+- 删除 `package.json`、`deploy.sh`、`deploy.ps1`、`scripts/dev-joint.mjs`、`scripts/npm-deploy.mjs`，
+  以及本地定位文件 `.itsmygo-dir`；
+- **保留** `docker-compose.yml` / `docker-compose.itsmygo.yml` / `Dockerfile` / `.env`：
+  ItsMyGo 的 `deploy.sh joint` 直接把这两个 compose 当输入（未改其逻辑），删了联合部署会断；
+- README、CLAUDE.md、docs/deployment.md、docs/architecture.md、docs/requirements.md 同步改为
+  「入口在 ItsMyGo」，历史章节里提到的 rag_helper 侧 dev-joint 均指已删除的脚本。
+
+**验证**：`git ls-files` 中已无上述脚本；ItsMyGo `deploy.sh joint` 的调用方式未变
+（仍 `cd rag_helper && docker compose -f docker-compose.yml -f docker-compose.itsmygo.yml up -d --build`）；
+本仓库 `uv run --frozen pytest -q` 不受影响。
 
 ## 4. 已知陷阱（踩过的坑，务必注意）
 

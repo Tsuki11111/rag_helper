@@ -57,7 +57,8 @@ requirements 为准；本文与 implementation 冲突时以实现侧（implement
 3. **上传接口不接受 `X-User-Id`**——管理端行为，走 HTTP + 访问密钥那一档。
 
 部署形态：Java 单体（ItsMyGo）+ **agent 单实例**（不是微服务、不经网关）。
-**唯一支持的启动形态是与平台联合部署**（`./deploy.sh joint`）：本仓库已移除单栈启动
+**唯一支持的启动形态是与平台联合部署**（入口在 ItsMyGo 仓库：开发 `npm run dev:joint`，
+演示 `./deploy.sh joint`；本仓库不提供启动脚本）：本仓库已移除单栈启动
 与全部自用页面（2026-11-06），用户界面与管理界面都由平台侧提供。
 生产路径走 gRPC（`Converse` 事件流）；管理端（导入 / 评测）走 HTTP，由 Java 代理。
 「单实例」仍是有意选择：SSE 队列与任务状态跨进程的债尚未还清（见 §7）。

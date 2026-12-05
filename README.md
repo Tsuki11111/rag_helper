@@ -24,7 +24,8 @@ LangGraph 多路检索 RAG + deepagents 主 agent 编排，检索图降为 subag
 
 仓库与包名仍为 `rag_helper` / `rag-helper`，不随产品名变更。
 
-**运行形态**：**只支持与 ItsMyGo 平台联合启动**（`./deploy.sh joint`）。本仓库不提供页面，
+**运行形态**：**只支持与 ItsMyGo 平台联合启动**（入口在 ItsMyGo 仓库：开发 `npm run dev:joint`，
+演示 `./deploy.sh joint`）。本仓库不提供页面，也不提供启动/部署脚本；
 界面全部在平台侧；单栈启动模式已移除。
 
 ## 技术栈
@@ -180,7 +181,7 @@ Java ──gRPC Converse(message, session_id)──> Agent
 | MongoDB | 27018 | 会话、账本、检查点 |
 | Redis | 6380 | 任务状态与停止标记 |
 
-唯一启动形态是 `./deploy.sh joint`（与 ItsMyGo 联合）；本仓库没有页面，聊天、导入、评测入口都在平台侧。生产路径走 gRPC，HTTP/SSE 只保留作调试与管理端。
+唯一启动形态是在 ItsMyGo 仓库联合启动（开发 `npm run dev:joint`，演示 `./deploy.sh joint`）；本仓库没有页面，也不保留启动/部署脚本，聊天、导入、评测入口都在平台侧。生产路径走 gRPC，HTTP/SSE 只保留作调试与管理端。
 
 ### 9. 明确边界
 
@@ -219,36 +220,33 @@ Java ──gRPC Converse(message, session_id)──> Agent
 | **平台政策问答** | 独立**平台政策智能体**：用户协议、隐私、退换货与售后、商家规范以 MySQL 章节原文为准，Milvus `kb_platform_policy` 做语义召回；回答注明政策标题与章节、只引用命中原文、不扩大承诺；管理端可分库查看政策章节。 |
 | **知识库管理 / 评测** | 文档导入（PDF/Markdown，含图片与图谱）、平台政策 Markdown 上传（写 MySQL 后异步重建章节向量）、知识缺口聚合与 FAQ 草稿、LLM-as-Judge 评测；均为管理端行为，由平台（ItsMyGo）代理调用，本仓库不提供页面。 |
 
-## 快速启动（与 ItsMyGo 联合部署）
+## 快速启动（由 ItsMyGo 统一管理）
 
-> **联合启动/停止入口已收归 ItsMyGo 仓库**（2026-11-07）：
-> 演示环境用 ItsMyGo 的 `./deploy.sh joint` / `npm run deploy:joint`；
-> 开发环境用 ItsMyGo 的 `npm run dev:joint`。
-> 本仓库的 `deploy.sh` / `deploy.ps1` 只做**轻量转发**（`joint`/`down` 转给 ItsMyGo），
-> `logs` / `status` / `reset` 仍管理本仓自己的容器。
-> 需要 ItsMyGo 仓库位置：`ITS_MYGO_DIR` 环境变量 / 本仓 `.itsmygo-dir` 文件 / 默认同级 `../ItsMyGo`。
->
-> 本仓也提供一份等价的开发联合启动包装：`npm run dev:joint`（脚本
-> `scripts/dev-joint.mjs`），方便只打开 rag_helper 时直接拉起两边；官方入口仍是
-> ItsMyGo 仓库的 `npm run dev:joint`。
+本仓库**不提供启动/部署脚本**（2026-12-05 删除）；启动、停止、日志与容器状态统一走 ItsMyGo：
+
+```bash
+# 在 ItsMyGo 仓库：
+npm run dev:joint            # 开发环境联合启动（中间件 + 两边应用）
+./deploy.sh joint            # 演示环境联合启动（Windows: .\deploy.ps1 joint）
+./deploy.sh joint-down       # 停止两套（保留数据）
+./deploy.sh joint-logs       # 跟踪 agent 日志
+./deploy.sh joint-status     # 查看两套容器
+```
+
+本仓库只保留服务定义与配置：`docker-compose.yml`、`docker-compose.itsmygo.yml`、
+`Dockerfile`、`.env` / `.env.example`。ItsMyGo 的 `deploy.sh joint` 会读取这里的 compose
+并负责首次初始化（建桶、建集合、生成共享密钥）；找不到本仓库时按 `ITS_MYGO_DIR` 或同级
+`../ItsMyGo` 定位。开发环境同理：`npm run dev:joint` 会拉起本仓库三个进程，无需本仓库自己启动。
 
 首次运行前先准备 `.env`（可复制 `.env.example`），填好
 `OPENAI_API_KEY` / `DEEPSEEK_API_KEY` / `EMBEDDING_API_KEY`
 （`MINERU_API_TOKEN` 只有导入 PDF 时才需要）。
 
-```bash
-# 在 ItsMyGo 仓库：
-./deploy.sh joint            # 演示环境联合启动（Windows: .\deploy.ps1 joint）
-npm run dev:joint            # 开发环境联合启动（中间件 + 两边应用）
-npm run deploy:joint         # 演示环境 npm 入口
-```
-
 启动后**所有界面都在平台侧**（`http://localhost:<ItsMyGo 前端端口>`，默认 8088）：
 聊天、知识库导入、评测台均从平台进入。gRPC 在 `rag-agent:8003`（Java 侧）。
-停止两套：`./deploy.sh joint-down`。
 
 端口、首次初始化、Neo4j、镜像源等问题见 [docs/deployment.md](docs/deployment.md)。
-本地 venv 开发方式见 [HANDOFF.md](HANDOFF.md) 的快速开始。
+开发环境的进程与日志由 ItsMyGo 的 `dev:joint` 管理（`ItsMyGo/.dev-logs/`）。
 
 > 项目进度、下一步与验证数字统一见 [HANDOFF.md](HANDOFF.md)；README 不再维护进度表。
 

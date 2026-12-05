@@ -3,19 +3,24 @@
 > **唯一形态：与 ItsMyGo 联合部署**（单栈启动与自用页面已于 2026-11-06 移除）。
 > README 只留几行命令；端口、初始化细节、联合拓扑放这里。
 
-## 一键启动（联合）
+## 一键启动（由 ItsMyGo 管理）
 
-前置：ItsMyGo 仓库与本仓库同级（`../ItsMyGo`），或设 `ITS_MYGO_DIR` / 按提示输入路径。
+**本仓库没有启动/部署脚本**（2026-12-05 删除）；所有命令在 ItsMyGo 仓库执行：
 
-首次运行 `./deploy.sh` 会生成 `.env`，并提示还缺哪些模型密钥。编辑
-`.env` 里的 `OPENAI_API_KEY` / `DEEPSEEK_API_KEY` / `EMBEDDING_API_KEY`
-（`MINERU_API_TOKEN` 只有导入 PDF 时才需要），再执行一次：
+| 命令（ItsMyGo 仓） | 作用 |
+|---|---|
+| `npm run dev:joint` | 开发环境：dev-infra 中间件 + 两边本机进程 |
+| `./deploy.sh joint`（Windows `.\deploy.ps1 joint`） | 演示环境：启动两套 Docker 栈（8088） |
+| `./deploy.sh joint-down` | 停止两套（保留数据） |
+| `./deploy.sh joint-logs` | 跟踪 agent 日志 |
+| `./deploy.sh joint-status` | 查看两套容器状态 |
 
-```bash
-./deploy.sh
-```
+前置：ItsMyGo 仓库与本仓库同级（`../ItsMyGo`），或在 ItsMyGo 仓按
+`RAG_HELPER_DIR` / `.rag-helper-dir` 指定本仓库位置。
 
-脚本会：
+首次运行前先准备本仓库 `.env`（可复制 `.env.example`），填好
+`OPENAI_API_KEY` / `DEEPSEEK_API_KEY` / `EMBEDDING_API_KEY`
+（`MINERU_API_TOKEN` 只有导入 PDF 时才需要）。ItsMyGo 的 `deploy.sh joint` 会：
 
 1. 检查模型密钥，缺了直接提示；
 2. 生成 / 复用共享密钥，写入两边 `.env`；
@@ -25,35 +30,15 @@
 **本仓库不提供任何页面**：聊天、知识库导入、评测台全部从**平台侧**进入
 （`http://localhost:<ItsMyGo 前端端口>`，默认 8088）。Java 侧地址：
 `rag-agent:8003`（gRPC）、`rag-import:8001`（导入管理端）。
-停止用 `./deploy.sh down`（停两套）。PowerShell 用 `./deploy.ps1`，参数相同。
 
-## 命令
+本仓库保留服务定义（`docker-compose.yml` / `docker-compose.itsmygo.yml`）与
+`Dockerfile`，供 ItsMyGo 调用。只做排查时可手工执行 compose（不作为启动入口）：
 
-| 命令 | 作用 |
-|---|---|
-| `./deploy.sh` / `./deploy.sh joint` | 启动 ItsMyGo + rag_helper 联合栈 |
-| `./deploy.sh down` | 停止两套（保留数据） |
-| `./deploy.sh logs` | 跟踪 agent 日志 |
-| `./deploy.sh status` | 查看 agent 容器状态 |
-| `./deploy.sh reset` | 删除 agent 数据卷（需输入 `yes`） |
-
-> 兼容别名：`up` 等同 `joint`、`joint-down` 等同 `down`（旧习惯不报错）。
-> 单栈模式（`./deploy.sh up` 只起 agent）**已移除**。
-
-**npm 入口**（仓库根 `package.json` + `scripts/npm-deploy.mjs`，零依赖，只做跨平台转发；
-真正的逻辑仍在 `deploy.sh` / `deploy.ps1`）：
-
-| npm 命令 | 等价 |
-|---|---|
-| `npm run deploy` / `npm run deploy:joint` | `./deploy.sh joint` |
-| `npm run deploy:down` | `./deploy.sh down` |
-| `npm run deploy:logs` | `./deploy.sh logs` |
-| `npm run deploy:status` | `./deploy.sh status` |
-| `npm run deploy:reset` | `./deploy.sh reset` |
-| `npm run deploy:help` | 查看命令 |
-
-需要 Node ≥18；不需要 `npm install`。退出码与底层脚本一致，`logs` / `status` 在 Docker
-没启动时会明确报错（bash 与 PowerShell 行为已对齐）。
+```bash
+docker compose -f docker-compose.yml -f docker-compose.itsmygo.yml up -d --build
+# 删除 agent 数据卷（原 ./deploy.sh reset 的等价操作）：
+docker compose -f docker-compose.yml -f docker-compose.itsmygo.yml down -v
+```
 
 ## 端口
 
