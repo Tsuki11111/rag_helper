@@ -984,6 +984,11 @@ PatchToolCalls / UnsupportedContent）；主 agent 只保留业务需要的 19 �
 限制失控循环，`ToolErrorMiddleware` 只兜**未捕获异常**（可预期业务失败仍由工具返回
 `ToolError` 字符串，D43 语义不变）。
 
+**D48 Phase 2（2026-12-05）**：单轮输入改 `TurnContext`（Pydantic）+ `context_schema`；
+`search_product_kb` 经 `ToolRuntime[TurnContext]` 读取，运行时参数不出现在模型 schema；
+`stream_consumer` 把 context 透传给 `agent.stream`。子图结局/配图/商品卡/表单收集器
+仍是 ContextVar，下一阶段再迁到 tool artifact。
+
 `search_product_kb` 的契约：
 
 - 入参 `query: str`（用户原话 + 已知型号，越具体越好）；
@@ -1013,8 +1018,9 @@ PatchToolCalls / UnsupportedContent）；主 agent 只保留业务需要的 19 �
    Redis `rag:answer-anchor:v1:<session>:<hash>`（SETNX 写入，TTL 24h）；
    有就透传给子图作一致性参考，没有则为空；
 3. **用户消息先落库**：哪怕本轮随后失败，历史里也看得见问了什么；
-4. **设上下文**：`_SUB_OUTCOMES` / `_SUB_IMAGES` / `_ENABLE_WEB_SEARCH` /
-   `_USER_QUESTION` / `_PRIOR_ANSWER` ContextVar
+4. **设上下文**：`TurnContext` 随 `agent.stream(context=...)` 注入（联网开关 / 用户原话 /
+   历史主体 / 上一轮答案 / 证据采集），工具经 `ToolRuntime` 读取；
+   子图结局/配图/商品卡/表单仍在 `context/collectors.py` 的 ContextVar；
    ＋ `set_tool_context(tool_ticket, user_id)`（M7，工具回调身份）；
    `set_active_run` 登记暂停令牌；
 5. **整轮归因与预算**：`usage_context(trace_id=run_id, turn_started_at=t0,

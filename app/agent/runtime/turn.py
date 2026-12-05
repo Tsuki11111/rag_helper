@@ -10,11 +10,10 @@ from langchain_core.messages import HumanMessage
 
 from app.agent.common.events import build_turn_result
 from app.agent.context import (
+    TurnContext,
     close_collectors,
-    close_turn_context,
     merge_forms,
     open_collectors,
-    open_turn_context,
 )
 from app.agent.memory.anchors import load_prior_answer, save_prior_answer
 from app.agent.memory.session import build_messages, safe_save
@@ -229,7 +228,7 @@ def _execute_turn(ctx: _TurnContext, messages: list, t0: float, agent) -> dict:
     grounding_meta: dict = {}
     collected_forms: list = []   # 本轮下发的表单：必须在 finally 复位收集器**之前**取走
     collectors = open_collectors()
-    turn_tokens = open_turn_context(
+    turn_context = TurnContext(
         enable_web_search=ctx.enable_web_search,
         user_question=ctx.message or "",
         # 上一轮产品主体：从真实会话历史解析，供续问补主体（纯中文名也覆盖）
@@ -254,6 +253,7 @@ def _execute_turn(ctx: _TurnContext, messages: list, t0: float, agent) -> dict:
                     deadline=t0 + budget_config.query_wall_clock_budget,
                     stop_check=lambda: is_stop_requested(ctx.session_id),
                     stream_output=ctx.stream_output,
+                    context=turn_context,
                     fact_ledger=fact_ledger)
                 reply = _last_reply(final_messages, since=len(messages))
                 if not reply:
@@ -283,7 +283,6 @@ def _execute_turn(ctx: _TurnContext, messages: list, t0: float, agent) -> dict:
     finally:
         clear_active_run(ctx.session_id, ctx.run_id)
         reset_tool_context(tool_token)
-        close_turn_context(turn_tokens)
         close_collectors(collectors)
     return {"reply": reply, "outcome": outcome, "error_msg": error_msg,
             "forms": collected_forms, "sub_outcomes": collectors.sub_outcomes,

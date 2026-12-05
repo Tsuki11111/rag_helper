@@ -23,6 +23,8 @@ from langchain.agents import create_agent
 from langchain.agents.middleware import ToolCallLimitMiddleware, ToolErrorMiddleware
 from langchain.agents.middleware.types import ToolCallRequest
 
+from app.agent.context import TurnContext
+
 from app.agent.runtime.internal_events import _run_internal_event
 from app.agent.runtime.turn import (
     _TurnContext,
@@ -111,6 +113,7 @@ def build_main_agent():
                              retry_transient=True),   # 图内调用没有节点级 retry，见 lm_utils
         system_prompt=main_agent_system_prompt(),
         tools=MAIN_AGENT_TOOLS,
+        context_schema=TurnContext,
         # D48：安全网中间件。业务错误语义仍由工具返回的 ToolError 承担，
         # 这里只限制失控循环、兜住未捕获异常。
         middleware=[

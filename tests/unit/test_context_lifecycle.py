@@ -1,43 +1,34 @@
-"""context 生命周期：open/close 成对，复位后不把状态漏到下一轮。"""
+"""TurnContext 是单轮只读输入；实例之间互不共享；收集器 open/close 成对。"""
 from app.agent.context import (
+    TurnContext,
     add_form,
     add_sub_outcome,
-    capture_evidence_enabled,
     close_collectors,
-    close_turn_context,
     current_forms,
-    current_history_product,
-    current_prior_answer,
-    current_user_question,
     open_collectors,
-    open_turn_context,
-    web_search_enabled,
 )
 
 
-def test_turn_context_roundtrip():
-    assert web_search_enabled() is True
-    assert current_user_question() == ""
+def test_turn_context_defaults_and_isolation():
+    default = TurnContext()
+    assert default.enable_web_search is True
+    assert default.user_question == ""
+    assert default.history_product == {}
+    assert default.prior_answer == ""
+    assert default.capture_evidence is False
 
-    tokens = open_turn_context(
+    first = TurnContext(
         enable_web_search=False,
         user_question="烫金膜盒怎么装",
         history_product={"item_name": "HAK 180"},
         prior_answer="上次的回答",
         capture_evidence=True,
     )
-    assert web_search_enabled() is False
-    assert current_user_question() == "烫金膜盒怎么装"
-    assert current_history_product() == {"item_name": "HAK 180"}
-    assert current_prior_answer() == "上次的回答"
-    assert capture_evidence_enabled() is True
-
-    close_turn_context(tokens)
-    assert web_search_enabled() is True
-    assert current_user_question() == ""
-    assert current_history_product() == {}
-    assert current_prior_answer() == ""
-    assert capture_evidence_enabled() is False
+    second = TurnContext()
+    first.history_product["mutated"] = True
+    assert "mutated" not in second.history_product
+    assert second.enable_web_search is True
+    assert first.model_copy(update={"user_question": "x"}).user_question == "x"
 
 
 def test_collectors_roundtrip():

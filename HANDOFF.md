@@ -5474,6 +5474,24 @@ object，模型只能靠 docstring 猜结构；同时 `recursion_limit=9999` 几
 **刻意没改**：工具名/参数名、提示词、`TRACE_TOOL_LABELS`、`ToolError` 语义、
 写操作不重试；`ToolCallLimit` 只是安全网，不是主要刹车（墙钟预算仍在）。
 
+### 3.147 框架化 Phase 2：TurnContext 走 context_schema（D48，2026-12-05）
+
+**改动**：
+- `app/agent/context/turn.py` 从 5 个 ContextVar 改为 Pydantic `TurnContext`
+  （enable_web_search / user_question / history_product / prior_answer / capture_evidence）。
+- `build_main_agent` 增加 `context_schema=TurnContext`；`_execute_turn` 每轮构造一份，
+  随 `agent.stream(context=...)` 传入；`stream_consumer.consume_stream` 透传。
+- `search_product_kb` 增加 `runtime: ToolRuntime[TurnContext]` 参数（模型不可见，不进 schema），
+  `_rag_task(payload, turn_ctx)` 从 context 读开关与证据采集；直接调用时退回 `TurnContext()`。
+- 删除 `open_turn_context` / `close_turn_context` 与全部访问器；测试改为构造 `TurnContext`。
+- 收集器（子图结局/配图/商品卡/表单）仍是 ContextVar，下一阶段迁 artifact。
+
+**验证**：pytest **233 passed / 30 skipped**；`-m regression` **44 passed / 8 skipped**；
+守卫 2 passed；`compileall` 与 `git diff --check` 通过。
+
+**安全边界**：`TurnContext` 不含票据 / userId；票据仍走 `app/core/tool_context.py`，
+不进入模型可见参数。
+
 ## 4. 已知陷阱（踩过的坑，务必注意）
 
 

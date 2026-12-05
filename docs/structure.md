@@ -24,9 +24,9 @@ app/
       grounding.py          #   终稿接地校验
       answer_reconcile.py   #   配图/商品按最终回复裁剪与合并
       trace_labels.py       #   执行过程的中文标签（不暴露工具名/参数）
-    context/                # 本轮执行上下文（ContextVar，open/close 成对）
-      turn.py               #   联网开关 / 用户原话 / 历史主体 / 上一轮答案 / 证据采集
-      collectors.py         #   子图结局 / 配图 / 商品卡片 / 表单收集器
+    context/                # 本轮执行上下文
+      turn.py               #   TurnContext（LangChain context_schema，只读输入）
+      collectors.py         #   子图结局 / 配图 / 商品卡片 / 表单收集器（ContextVar，待迁 artifact）
     memory/                 # 跨轮记忆策略（IO 仍在 app/clients）
       session.py            #   历史读写、消息组装
       anchors.py            #   答案锚点（Redis，24h）
@@ -82,7 +82,7 @@ api → main_agent → runtime → tools → memory
 ```
 
 - `context/` 与 `common/` 是叶子层：不 import 任何 agent 业务模块。
-  - `context`：有 set/reset 生命周期的本轮状态（ContextVar）；
+  - `context`：`TurnContext`（本轮只读输入）+ 收集器（有 set/reset 生命周期）；
   - `common`：无状态契约与类型。
 - `tools/<域>/` 可以 import `context` / `common` / `app/clients|conf|lm|core`；
   **不得 import runtime**（否则形成 tools→runtime→tools 的循环）。
@@ -110,12 +110,13 @@ api → main_agent → runtime → tools → memory
 
 | 层 | 生命周期 | 载体 | 例子 |
 |---|---|---|---|
-| `agent/context/` | 一轮对话，进程内 | ContextVar | 联网开关、用户原话、子图产物、商品卡、表单收集器 |
+| `agent/context/` | 一轮对话，进程内 | `context_schema` + ContextVar | `TurnContext`（只读输入）、子图产物、商品卡、表单收集器 |
 | `agent/memory/` | 跨轮/跨请求 | Mongo / Redis（经 clients） | 会话历史、答案锚点、表单一次性认领 |
 | `agent/common/` | 无 | 纯类型/函数 | 事件契约、ToolError |
 | `app/core/*context` | 一次请求/运行，全 app | ContextVar | trace_id、usage 归因、工具票据 |
 
-ContextVar 只允许在 `run_main_agent` 的 `open_*` / `close_*` 边界内 set/reset；
+`TurnContext` 随 `agent.stream(context=...)` 注入，工具经 `ToolRuntime` 读取；
+收集器 ContextVar 只允许在 `run_main_agent` 的 `open_*` / `close_*` 边界内 set/reset，
 工具侧只读访问器，不自己 reset。新增上下文变量必须同时补生命周期测试
 （`tests/unit/test_context_lifecycle.py`）。
 

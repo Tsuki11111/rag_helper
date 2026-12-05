@@ -13,16 +13,13 @@ import uuid
 
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.tools import tool
+from langchain.tools import ToolRuntime
 from pydantic import BaseModel, Field
 
 from app.agent.context import (
+    TurnContext,
     add_sub_images,
     add_sub_outcome,
-    capture_evidence_enabled,
-    current_history_product,
-    current_prior_answer,
-    current_user_question,
-    web_search_enabled,
 )
 from app.agent.tools.product_kb.graph import get_retrieval_app
 from app.agent.tools.product_kb.outcome import clarify_fallback_text, judge_outcome
@@ -120,7 +117,7 @@ def _build_sub_outcome(final: dict, *, question: str, sid: str, sub_usage: dict,
     """
     把一次检索子图的产出整理成 `context.collectors` 的一条结局（纯函数，16 键）
 
-    `capture` 由调用方从 `capture_evidence_enabled()` 读好传入，本函数不碰 ContextVar，
+    `capture` 由调用方从 `TurnContext.capture_evidence` 读好传入，本函数不碰全局状态，
     这样用一份 state 就能离线断言。返回值由 `_finalize_turn` 汇总进 query_runs：
     - `outcome` / `web_only`：结局口径与「纯联网」信号
     - `topk_*` / `retrieval_*`：检索指标与循环指标（重试触发率 / 恢复率）
@@ -183,11 +180,12 @@ def _build_sub_outcome(final: dict, *, question: str, sid: str, sub_usage: dict,
     }
 
 
-def _rag_task(payload: dict) -> dict:
+def _rag_task(payload: dict, turn_ctx: TurnContext | None = None) -> dict:
     """
     RAG 检索图的工具适配层（`search_product_kb` 调它）。
 
-    入参：`{"messages": [HumanMessage(query)]}`；出参：`{"messages": [AIMessage(answer)]}`。
+    入参：`{"messages": [HumanMessage(query)]}` + 本轮 `TurnContext`；
+    出参：`{"messages": [AIMessage(answer)]}`。
 
     三条刻意的约定：
     - `is_stream=False`：检索图没有 SSE 队列，流式分支只会推给空气
@@ -197,13 +195,14 @@ def _rag_task(payload: dict) -> dict:
       （没有父累加器时退回独立 `usage_context`）；session 是临时的，
       跑完 `clear_task` 清掉进度记录
     """
+    ctx = turn_ctx or TurnContext()
     state_in = from_messages(payload.get("messages") or [],
                              session_id=f"rag_sub_{uuid.uuid4().hex[:8]}",
                              is_stream=False,
-                             enable_web_search=web_search_enabled(),
-                             user_question=current_user_question(),
-                             history_product=current_history_product(),
-                             prior_answer=current_prior_answer())
+                             enable_web_search=ctx.enable_web_search,
+                             user_question=ctx.user_question,
+                             history_product=ctx.history_product,
+                             prior_answer=ctx.prior_answer)
     sid, question = state_in["session_id"], state_in["original_query"]
     logger.info(f"[{NODE_NAME}] [rag_task] 收到任务：{question[:60]!r}")
 
@@ -218,7 +217,7 @@ def _rag_task(payload: dict) -> dict:
         # 可能另补同章节证据，放在 evidence_docs，只用于 judge 证据采集。
         add_sub_outcome(_build_sub_outcome(
             final, question=question, sid=sid, sub_usage=sub_usage,
-            stage_ms=stage_ms, capture=capture_evidence_enabled()))
+            stage_ms=stage_ms, capture=ctx.capture_evidence))
         # 结构化配图（含图注）交给收集器，随 final 事件与存档下发（M5）。
         # 不再以「[配图 N 张：url…]」文本附在答案尾部 —— 那种写法会逼主 agent
         # 把裸 URL 抄进回复，图注也在路上丢了；白名单过滤在上游 RAG 侧已完成
@@ -247,14 +246,16 @@ class _SearchProductKBArgs(BaseModel):
 
 
 @tool("search_product_kb", args_schema=_SearchProductKBArgs)
-def search_product_kb(query: str) -> str:
+def search_product_kb(query: str,
+                      runtime: ToolRuntime[TurnContext] | None = None) -> str:
     """检索产品说明书 / 用户手册，回答怎么用、怎么安装、故障怎么处理、参数是什么。
 
     用户原话和已知产品型号一起传入（例如从订单里拿到的型号），描述越具体检索越准。
     只返回检索图的紧凑答案；配图走平台侧通道（不把裸 URL 写在正文里）。
     知识库没有就如实返回没查到，不要用通用知识补操作步骤。
     """
-    result = _rag_task({"messages": [HumanMessage(content=query)]})
+    turn_ctx = runtime.context if runtime is not None else TurnContext()
+    result = _rag_task({"messages": [HumanMessage(content=query)]}, turn_ctx)
     messages = result.get("messages") or []
     if not messages:
         return "检索没有返回可用内容，请换一种问法或确认产品型号。"

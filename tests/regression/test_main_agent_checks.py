@@ -159,7 +159,7 @@ def _check_search_product_kb_wrapper() -> list:
     problems: list = []
     captured: dict = {}
     real = _rag_tool._rag_task
-    _rag_tool._rag_task = lambda payload: (
+    _rag_tool._rag_task = lambda payload, turn_ctx=None: (
         captured.update(payload) or {"messages": [AIMessage(content="检索答案")]})
     try:
         out = search_product_kb.func("怎么装")
@@ -637,8 +637,10 @@ def _check_web_toggle_wired() -> list:
 
     class _FakeAgent:
         def stream(self, input_, stream_mode=None, subgraphs=None, **kwargs):
-            captured["ctx_flag"] = web_search_enabled()
-            _rag_task({"messages": [HumanMessage(content="打桩任务")]})
+            ctx = kwargs.get("context")
+            captured["ctx_flag"] = getattr(ctx, "enable_web_search", None)
+            _rag_task({"messages": [HumanMessage(content="打桩任务")]},
+                      TurnContext(enable_web_search=bool(captured["ctx_flag"])))
             yield ((), "updates", {"model": {"messages": [AIMessage(content="回复")]}})
             yield ((), "values", {"messages": [HumanMessage(content="问题"),
                                                 AIMessage(content="回复")]})
@@ -655,7 +657,7 @@ def _check_web_toggle_wired() -> list:
         result = run_main_agent(sid, "自测：联网开关", enable_web_search=False)
         if captured.get("ctx_flag") is not False:
             problems.append(
-                f"run_main_agent 没把开关写进 ContextVar（实得 {captured.get('ctx_flag')!r}）"
+                f"run_main_agent 没把开关写进 TurnContext（实得 {captured.get('ctx_flag')!r}）"
                 " —— 子图会走默认 True，开关静默失效")
         if captured.get("state_flag") is not False:
             problems.append(
@@ -899,13 +901,11 @@ def _check_rag_task_outcome_shape() -> list:
     try:
         for capture in (False, True):
             collectors = open_collectors()
-            turn_tokens = open_turn_context(
-                enable_web_search=True, user_question="",
-                history_product={}, prior_answer="", capture_evidence=capture)
             try:
-                out = _rag_task({"messages": [HumanMessage(content="烫金膜盒怎么装")]})
+                out = _rag_task(
+                    {"messages": [HumanMessage(content="烫金膜盒怎么装")]},
+                    TurnContext(enable_web_search=True, capture_evidence=capture))
             finally:
-                close_turn_context(turn_tokens)
                 close_collectors(collectors)
             bucket = collectors.sub_outcomes
             if not out.get("messages"):
@@ -949,13 +949,10 @@ def _check_rag_task_outcome_shape() -> list:
             "retrieval_history": [{"query": "第一轮"}],
         }
         collectors = open_collectors()
-        turn_tokens = open_turn_context(
-            enable_web_search=True, user_question="",
-            history_product={}, prior_answer="", capture_evidence=False)
         try:
-            _rag_task({"messages": [HumanMessage(content="烫金膜盒怎么装")]})
+            _rag_task({"messages": [HumanMessage(content="烫金膜盒怎么装")]},
+                      TurnContext(enable_web_search=True, capture_evidence=False))
         finally:
-            close_turn_context(turn_tokens)
             close_collectors(collectors)
         bucket = collectors.sub_outcomes
         if len(bucket) != 1:
