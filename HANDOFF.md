@@ -5144,6 +5144,8 @@ Markdown 标题解析与切片（带章节路径 / 父子标题 / 进度上报�
 
 **验证**：全量 `pytest -q` 169 passed / 22 skipped；`app.core.regression`
 42 通过 / 7 跳过 / 0 失败；每个提交 `ruff` 均无新增告警（既有 F401 / E741 保持原样）。
+2026-12-05 在 dev-infra 真实环境补跑冒烟（两轮问答 + 多轮追问 + 护栏/敏感分支 +
+`query_runs`/`llm_usage` 落库核对）全部通过，详见 `docs/readability-review.md` 末段。
 
 ## 4. 已知陷阱（踩过的坑，务必注意）
 

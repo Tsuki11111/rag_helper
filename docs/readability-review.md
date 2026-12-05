@@ -270,6 +270,12 @@ except Exception as exc:
 既有语义缺口（顶层 `outcome` 不写 `no_match`）；该缺口随后已按用户决定修复
 （HANDOFF §3.132）。
 
-**未覆盖**：本机 Docker 未启动（无 Mongo/Milvus/Redis），第 3 批要求的「真实问答冒烟」
-没有执行；需要时在联合环境跑一轮问答，核对 `query_runs.sub_outcomes` 仍是 16 键、
-`topk_*` 与 evidence 口径不变。
+**真实问答冒烟（2026-12-05 补跑）**：dev-infra 拉起 Mongo/Redis/Milvus 后，主 agent
+真跑两轮问答 —— 首轮「Brother HAK 180 烫金机怎么安装烫金膜盒？」→ `answered`
+（topk_local=10、topk_web=0、9 次模型调用），追问「那半幅的呢？」→ `answered`
+（正确给出半幅安装要点，多轮上下文生效，10 次调用）；输入护栏 → `blocked`、
+敏感主题 → `rejected`（两者均 0 次模型调用）。返回值 `sub_outcomes` 16 键、
+落库 15 键（evidence 已剥离），`query_runs` 与 `llm_usage` 记账口径不变；
+`chat_message` / `query_runs` / `llm_usage` / Redis 测试数据已按 `smoke_` 前缀清理干净。
+HTTP 层：`/health` 200、未登录 `/sessions` 401、错密钥 `/login` 401。
+
