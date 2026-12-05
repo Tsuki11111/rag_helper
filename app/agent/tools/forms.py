@@ -7,6 +7,9 @@ import time
 import uuid
 from typing import Any, Dict, List
 
+from langchain_core.tools import tool
+from pydantic import BaseModel, Field
+
 from app.agent.context.collectors import add_form
 
 # 表单有效期（秒）：与 review 稿一致，前端/服务端共用这个默认值
@@ -32,6 +35,15 @@ def build_form(form_type: str, title: str, fields: List[Dict[str, Any]],
     }
 
 
+class _RefundFormArgs(BaseModel):
+    order_no: str = Field(..., description="要申请退款的订单号（来自 query_orders 的真实订单）")
+
+
+class _AddressFormArgs(BaseModel):
+    address_id: int = Field(..., description="要修改的收货地址 id（来自 list_addresses 的真实地址）")
+
+
+@tool("request_refund_reason_form", args_schema=_RefundFormArgs)
 def request_refund_reason_form(order_no: str) -> str:
     """给用户下发「退款原因」表单（**只下发表单，不办理退款**）。
 
@@ -62,6 +74,7 @@ def request_refund_reason_form(order_no: str) -> str:
             f"提交后会直接生成退款草稿，**现在还没有申请退款**。")
 
 
+@tool("request_address_edit_form", args_schema=_AddressFormArgs)
 def request_address_edit_form(address_id: int) -> str:
     """给用户下发「修改收货地址」表单（**只下发表单，不直接改地址**）。
 

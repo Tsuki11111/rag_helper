@@ -6,6 +6,9 @@
   RRF / 重排 / 改写，命中即返回 2~3 条，够主 agent 学语气即可；
 - **可降级**：Milvus / embedding 不可用或没命中时返回一句提示，绝不阻断主流程。
 """
+from langchain_core.tools import tool
+from pydantic import BaseModel, Field
+
 from app.clients.milvus_clients import dense_search, get_milvus_client
 from app.conf.tone_faq_config import tone_faq_config
 from app.core.logger import logger
@@ -53,6 +56,12 @@ def _format_hits(hits, limit: int) -> str:
     return "\n".join(lines)
 
 
+class _ToneFaqArgs(BaseModel):
+    query: str = Field(..., description="用户原话或要处理的话术场景（保留口语，别自己概括成书面语）")
+    top_k: int = Field(DEFAULT_TOP_K, description="返回条数，默认 3，最大 5")
+
+
+@tool("search_tone_faq", args_schema=_ToneFaqArgs)
 def search_tone_faq(query: str, top_k: int = DEFAULT_TOP_K) -> str:
     """检索客服话术库，取 2~3 条相似场景的回复范例供组织措辞。
 

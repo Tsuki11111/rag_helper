@@ -1,8 +1,19 @@
 """表单回传：失败可重试，并发提交只认一次。"""
+from langchain_core.tools import tool
+
 import app.agent.memory.forms as memory_forms
 import app.agent.runtime.forms as runtime_forms
 import app.agent.tools.forms as form_tools
 import app.agent.tools.order.actions as order_actions
+
+
+def _fake_prepare(text: str):
+    @tool("prepare_refund")
+    def _fn(order_no: str, reason: str = "") -> str:
+        """测试用退款工具：固定返回给定文案。"""
+        return text
+
+    return _fn
 
 
 class _FakeRedis:
@@ -36,7 +47,7 @@ def test_failed_tool_releases_claim(monkeypatch):
     monkeypatch.setattr(memory_forms, "get_redis", lambda: redis)
     monkeypatch.setattr(
         order_actions, "prepare_refund",
-        lambda order_no, reason="": "操作未完成：平台服务暂时不可用")
+        _fake_prepare("操作未完成：平台服务暂时不可用"))
 
     form = _form()
     result = runtime_forms.dispatch_form_result(
@@ -52,7 +63,7 @@ def test_duplicate_submit_is_rejected(monkeypatch):
     monkeypatch.setattr(memory_forms, "get_redis", lambda: redis)
     monkeypatch.setattr(
         order_actions, "prepare_refund",
-        lambda order_no, reason="": "退款申请草稿已生成（尚未提交）。")
+        _fake_prepare("退款申请草稿已生成（尚未提交）。"))
 
     form = _form()
     first = runtime_forms.dispatch_form_result(

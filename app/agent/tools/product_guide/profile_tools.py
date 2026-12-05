@@ -6,6 +6,8 @@
 
 画像只用于导购筛选与排序；回复用户时不要直接报出累计消费/订单明细。
 """
+from langchain_core.tools import tool
+
 from app.clients.its_mygo_client import call
 
 def _names(items, limit: int = 3) -> str:
@@ -25,6 +27,7 @@ def _price_band(band) -> str:
         return ""
     return f"¥{low}~¥{high}"
 
+@tool("get_user_profile")
 def get_user_profile() -> str:
     """查询当前登录用户的消费/浏览画像，用于导购推荐。
 

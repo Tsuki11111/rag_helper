@@ -12,6 +12,8 @@ import math
 import uuid
 
 from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.tools import tool
+from pydantic import BaseModel, Field
 
 from app.agent.context import (
     add_sub_images,
@@ -239,6 +241,12 @@ def _rag_task(payload: dict) -> dict:
         clear_task(sid)
 
 
+class _SearchProductKBArgs(BaseModel):
+    query: str = Field(
+        ..., description="用户原话和已知产品型号一起传入；描述越具体检索越准")
+
+
+@tool("search_product_kb", args_schema=_SearchProductKBArgs)
 def search_product_kb(query: str) -> str:
     """检索产品说明书 / 用户手册，回答怎么用、怎么安装、故障怎么处理、参数是什么。
 

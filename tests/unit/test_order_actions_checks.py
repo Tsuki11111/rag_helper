@@ -7,6 +7,13 @@ from app.agent.tools.order.rules import BATCH_LIMIT
 
 globals().update({k: v for k, v in vars(_aa).items() if not k.startswith("__")})
 
+# D48：工具已包装成 StructuredTool；本文件测业务行为，直接取回底层函数。
+for _tool_name in ("list_addresses", "prepare_order", "prepare_refund",
+                   "prepare_urge_shipment", "prepare_urge_refund",
+                   "prepare_refunds", "prepare_urge_shipments",
+                   "prepare_urge_refunds"):
+    globals()[_tool_name] = globals()[_tool_name].func
+
 
 class _FakeResp:
     def __init__(self, body, status=200):

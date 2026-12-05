@@ -11,6 +11,10 @@ from app.agent.context import close_collectors, current_forms, open_collectors
 globals().update({k: v for k, v in vars(_mod).items() if not k.startswith("__")})
 globals().update({k: v for k, v in vars(_form_tools).items() if not k.startswith("__")})
 
+# D48：工具已包装成 StructuredTool；本文件测业务行为，直接取回底层函数。
+request_refund_reason_form = _form_tools.request_refund_reason_form.func
+request_address_edit_form = _form_tools.request_address_edit_form.func
+
 
 def _check_forms_roundtrip() -> list:
     """回归：下发 → 回传 → 按 form_type 调工具；过期/重复/缺值都拒绝。"""
@@ -39,7 +43,11 @@ def _check_forms_roundtrip() -> list:
     real_prepare = oa.prepare_refund
     calls = []
 
-    def _fake_prepare(order_no, reason=""):
+    from langchain_core.tools import tool
+
+    @tool("prepare_refund")
+    def _fake_prepare(order_no: str, reason: str = "") -> str:
+        """测试用退款草稿：只记录入参，不访问 Java。"""
         calls.append((order_no, reason))
         return "退款申请草稿已生成（尚未提交）。"
 

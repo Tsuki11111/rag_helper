@@ -71,7 +71,7 @@ def dispatch_form_result(form_id: str, values: Dict[str, str],
         from app.agent.tools.order.actions import prepare_refund
         from app.agent.common.tool_errors import is_failure_text
         try:
-            text = prepare_refund(order_no, reason=reason)
+            text = prepare_refund.invoke({"order_no": order_no, "reason": reason})
         except Exception:
             release_form_claim(form)
             raise

@@ -8,12 +8,24 @@ order-service 的工具层（M7：接 Java 真实订单接口）。
 只读工具。催办 / 下单 / 退款等写操作按 evolution-plan §1 红线，由 Java 校验并执行，
 不在这个工具里做。
 """
+from langchain_core.tools import tool
+from pydantic import BaseModel, Field
+
 from app.agent.tools.order.order_query_service import (
     OrderQueryService,
 )
 
 _service = OrderQueryService()
 
+
+class _QueryOrdersArgs(BaseModel):
+    order_no: str = Field("", description="订单号；不传则返回最近的订单")
+    status: str = Field(
+        "", description="可选，订单状态过滤，如 PAID / SHIPPED / REFUNDING，多个用逗号分隔")
+    limit: int = Field(5, description="不传订单号时最多返回几笔，默认 5（Java 侧上限 10）")
+
+
+@tool("query_orders", args_schema=_QueryOrdersArgs)
 def query_orders(order_no: str = "", status: str = "", limit: int = 5) -> str:
     """查询当前登录用户自己的订单状态与物流。
 

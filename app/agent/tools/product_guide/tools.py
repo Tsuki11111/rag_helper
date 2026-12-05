@@ -1,4 +1,7 @@
 """LangChain 工具适配层：只负责参数透传，业务在 ProductGuideService。"""
+from langchain_core.tools import tool
+from pydantic import BaseModel, Field
+
 from app.agent.tools.product_guide.formatter import ProductTextFormatter
 from app.agent.tools.product_guide.product_guide_service import (
     ProductGuideService,
@@ -32,6 +35,23 @@ def get_service() -> ProductGuideService:
     return _service
 
 
+class _SearchProductsArgs(BaseModel):
+    keyword: str = Field(
+        "", description="关键词，如「游戏本」「A4 纸」；也可以传一句自然语言")
+    category_id: int | None = Field(None, description="可选分类 id（先用 list_categories 查）")
+    price_min: float | None = Field(None, description="可选最低价")
+    price_max: float | None = Field(None, description="可选最高价")
+    sort: str = Field(
+        "recommend", description="recommend（默认）/ sales / price_asc / price_desc / newest")
+    limit: int = Field(5, description="最多返回几个，默认 5（Java 侧上限 10）")
+
+
+class _SemanticSearchArgs(BaseModel):
+    query: str = Field(..., description="用自然语言描述想找的商品")
+    limit: int = Field(5, description="最多返回几个，默认 5")
+
+
+@tool("search_products", args_schema=_SearchProductsArgs)
 def search_products(keyword: str = "",
                     category_id: int | None = None,
                     price_min: float | None = None,
@@ -51,11 +71,13 @@ def search_products(keyword: str = "",
         keyword, category_id, price_min, price_max, sort, limit)
 
 
+@tool("semantic_search_products", args_schema=_SemanticSearchArgs)
 def semantic_search_products(query: str, limit: int = 5) -> str:
     """用自然语言做语义检索（关键词搜不到时用），返回最相关的商品。"""
     return get_service().semantic_search(query, limit)
 
 
+@tool("list_categories")
 def list_categories() -> str:
     """列出商品分类树（含 id），供 search_products 的 category_id 使用。"""
     return get_service().list_categories()

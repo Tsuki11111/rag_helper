@@ -8,6 +8,9 @@ import app.agent.tools.tone_faq as _mod
 
 globals().update({k: v for k, v in vars(_mod).items() if not k.startswith("__")})
 
+# D48：工具已包装成 StructuredTool；本文件测业务行为，直接取回底层函数。
+search_tone_faq = _mod.search_tone_faq.func
+
 
 def _check_tone_faq_format() -> list:
     """回归：话术检索结果排版 / 低分过滤 / 降级提示（纯函数，不依赖 Milvus）。"""

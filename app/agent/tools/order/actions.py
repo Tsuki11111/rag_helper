@@ -1,13 +1,55 @@
 """
 M9 / M10：下单与退款申请的工具适配层。
 
-业务在 `application/order_action_service.py`；这里只保留模型工具签名与导出，
-方便测试继续从 `api.actions` 取名字。**这些工具只生成草稿，不执行**。
+业务在 `order_action_service.py`；这里只保留模型工具签名与导出。
+**这些工具只生成草稿，不执行**。
+
+2026-12-05 D48：改用 LangChain `@tool` + Pydantic `args_schema`；
+工具名、参数名保持不变，避免牵动提示词、Trace 标签与 A/B 能力映射。
 """
-from app.agent.tools.order.order_action_service import (
-    OrderActionService,
-)
+import re
+
+from langchain_core.tools import tool
+from pydantic import BaseModel, Field, field_validator
+
+from app.agent.tools.order.order_action_service import OrderActionService
 from app.clients.its_mygo_client import call
+
+
+class _OrderNoArgs(BaseModel):
+    order_no: str = Field(..., description="订单号")
+
+
+class _RefundArgs(BaseModel):
+    order_no: str = Field(..., description="要退款的订单号")
+    reason: str = Field("", description="退款原因（可选，≤200 字）")
+
+
+class _OrderItem(BaseModel):
+    productId: int = Field(..., description="商品 id")
+    skuId: int = Field(..., description="SKU id")
+    quantity: int = Field(1, description="数量，1–99；不传默认 1")
+
+
+class _PrepareOrderArgs(BaseModel):
+    items: list[_OrderItem] = Field(
+        ..., description="商品行列表，每行含 productId / skuId / quantity")
+    address_id: int | None = Field(
+        None, description="收货地址 id；不传则用默认地址")
+
+
+class _BatchOrderNosArgs(BaseModel):
+    order_nos: list[str] = Field(..., description="订单号列表，最多 10 个")
+
+    @field_validator("order_nos", mode="before")
+    @classmethod
+    def _split_text(cls, value):
+        # 兼容旧调用：模型或脚本可能仍传「逗号 / 顿号 / 空格分隔」的字符串。
+        # 去重与 10 单上限仍由 OrderActionService.clean_order_nos 负责。
+        if isinstance(value, str):
+            parts = re.split(r"[,，、\s]+", value.strip())
+            return [part for part in parts if part]
+        return value
 
 
 def _service() -> OrderActionService:
@@ -15,16 +57,18 @@ def _service() -> OrderActionService:
     return OrderActionService(call_fn=call)
 
 
-def list_addresses() -> str:
-    """列出当前用户的收货地址（含地址 id，供 prepare_order 使用）。"""
-    return _service().list_addresses()
-
-
 def _precheck_items(normalized: list[dict]) -> str:
     """校验商品行：商品在售、SKU 存在、库存足够。"""
     return _service().precheck_items(normalized)
 
 
+@tool("list_addresses")
+def list_addresses() -> str:
+    """列出当前用户的收货地址（含地址 id，供 prepare_order 使用）。"""
+    return _service().list_addresses()
+
+
+@tool("prepare_order", args_schema=_PrepareOrderArgs)
 def prepare_order(items: list[dict], address_id: int | None = None) -> str:
     """准备下单草稿（**不会真正下单**，必须用户在确认卡片里点确认）。
 
@@ -35,6 +79,7 @@ def prepare_order(items: list[dict], address_id: int | None = None) -> str:
     return _service().prepare_order(items, address_id=address_id)
 
 
+@tool("prepare_refund", args_schema=_RefundArgs)
 def prepare_refund(order_no: str, reason: str = "") -> str:
     """准备退款申请草稿（**不会真正提交**，必须用户在确认卡片里点确认）。
 
@@ -44,27 +89,31 @@ def prepare_refund(order_no: str, reason: str = "") -> str:
     return _service().prepare_refund(order_no, reason=reason)
 
 
+@tool("prepare_urge_shipment", args_schema=_OrderNoArgs)
 def prepare_urge_shipment(order_no: str) -> str:
     """准备催发货消息草稿（**不会直接发送**，必须用户在确认卡片里点确认）。"""
     return _service().prepare_urge_shipment(order_no)
 
 
+@tool("prepare_urge_refund", args_schema=_OrderNoArgs)
 def prepare_urge_refund(order_no: str) -> str:
     """准备催退款消息草稿（**不会直接发送**，必须用户在确认卡片里点确认）。"""
     return _service().prepare_urge_refund(order_no)
 
 
-def prepare_refunds(order_nos) -> str:
+@tool("prepare_refunds", args_schema=_BatchOrderNosArgs)
+def prepare_refunds(order_nos: list[str]) -> str:
     """批量准备退款申请草稿（逐单一张确认卡片，**不会提交**）。"""
     return _service().prepare_refunds(order_nos)
 
 
-def prepare_urge_shipments(order_nos) -> str:
+@tool("prepare_urge_shipments", args_schema=_BatchOrderNosArgs)
+def prepare_urge_shipments(order_nos: list[str]) -> str:
     """批量准备催发货草稿（逐单一张确认卡片，**不会发送**）。"""
     return _service().prepare_urge_shipments(order_nos)
 
 
-def prepare_urge_refunds(order_nos) -> str:
+@tool("prepare_urge_refunds", args_schema=_BatchOrderNosArgs)
+def prepare_urge_refunds(order_nos: list[str]) -> str:
     """批量准备催退款草稿（逐单一张确认卡片，**不会发送**）。"""
     return _service().prepare_urge_refunds(order_nos)
-

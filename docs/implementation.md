@@ -976,6 +976,14 @@ PatchToolCalls / UnsupportedContent）；主 agent 只保留业务需要的 19 �
 | `search_platform_policy` | 1 个政策工具 | 只引用命中原文，不扩大承诺 |
 | 表单 / 报告 / 话术 | 4 个 | 会话内表单、消费报告、话术参考 |
 
+**D48 Phase 1（2026-12-05）**：19 个工具全部改为 LangChain `@tool` + Pydantic `args_schema`，
+工具名/参数名保持不变。复杂入参：`prepare_order.items` 是结构化 `OrderItem` 列表，
+批量工具的 `order_nos` 是 `list[str]`（字符串入参在 schema 校验前按分隔符切分，兼容旧调用）；
+去重与 10 单上限仍在 `OrderActionService.clean_order_nos`。
+`build_main_agent` 增加两个安全网中间件：`ToolCallLimitMiddleware(run_limit=40)`
+限制失控循环，`ToolErrorMiddleware` 只兜**未捕获异常**（可预期业务失败仍由工具返回
+`ToolError` 字符串，D43 语义不变）。
+
 `search_product_kb` 的契约：
 
 - 入参 `query: str`（用户原话 + 已知型号，越具体越好）；

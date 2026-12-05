@@ -20,6 +20,8 @@ import sys
 import uuid
 
 from langchain.agents import create_agent
+from langchain.agents.middleware import ToolCallLimitMiddleware, ToolErrorMiddleware
+from langchain.agents.middleware.types import ToolCallRequest
 
 from app.agent.runtime.internal_events import _run_internal_event
 from app.agent.runtime.turn import (
@@ -49,6 +51,22 @@ from app.core.tool_context import reset_tool_context, set_tool_context
 from app.lm.lm_utils import get_llm_client
 
 NODE_NAME = "main_agent"
+
+# 单轮工具调用上限：正常问答通常 2~6 次，40 是「模型陷入调工具—失败—再调」循环时的安全网。
+# 真正的刹车仍是整轮墙钟预算（budget_config.query_wall_clock_budget）。
+MAIN_AGENT_TOOL_CALL_LIMIT = 40
+
+
+def _on_tool_error(exc: Exception, request: ToolCallRequest) -> str:
+    """把**未预期异常**转成模型可读的 ToolMessage；可预期业务失败仍走 ToolError 字符串。
+
+    这是兜底：工具本身不抛业务错误（见 app/clients/its_mygo_client.py 的失败三分），
+    这里只避免一个工具 bug 把整轮问答打成 error。
+    """
+    name = (request.tool_call or {}).get("name") or "unknown"
+    logger.error(f"[{NODE_NAME}] 工具 {name} 未捕获异常：{type(exc).__name__}: {exc}",
+                 exc_info=True)
+    return "工具执行遇到内部错误，请换一种方式继续，或告诉用户稍后再试。"
 
 
 def main_agent_system_prompt() -> str:
@@ -93,6 +111,12 @@ def build_main_agent():
                              retry_transient=True),   # 图内调用没有节点级 retry，见 lm_utils
         system_prompt=main_agent_system_prompt(),
         tools=MAIN_AGENT_TOOLS,
+        # D48：安全网中间件。业务错误语义仍由工具返回的 ToolError 承担，
+        # 这里只限制失控循环、兜住未捕获异常。
+        middleware=[
+            ToolCallLimitMiddleware(run_limit=MAIN_AGENT_TOOL_CALL_LIMIT),
+            ToolErrorMiddleware(on_error=_on_tool_error),
+        ],
     )
 
 

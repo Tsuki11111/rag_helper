@@ -975,6 +975,57 @@ CI 起 Milvus 容器（Milvus 集成用例在 CI 自动 SKIP）。
 
 **验收**：新增 10 组 pytest；全量 pytest/regression 通过；dev-infra 启动后冒烟通过。
 
+### 2.42 全量框架化重构（D48，2026-12-05 启动）
+
+**目标**：把主 agent 的控制面尽量交给 LangChain 1.4.4 / LangGraph 1.2 的原语，
+删除自研的等价实现；框架没有、或与业务红线绑定的部分继续保留。用户已明确选择
+**C 档：工具、运行时、记忆与表单确认全部框架化**，并允许调整外部契约
+（需与 ItsMyGo 同版本发布）。
+
+**范围**：
+
+- **工具**：19 个工具改 `@tool` + `args_schema`；工具名、参数名、docstring 语义保持不变，
+  避免牵动提示词、`TRACE_TOOL_LABELS`、表单回传与 A/B 能力映射；
+- **上下文**：本轮输入/开关改 `create_agent(context_schema=TurnContext)` +
+  工具参数 `runtime: ToolRuntime`；票据 / userId 仍走独立 ContextVar，**不进模型可见参数**；
+- **产物**：商品卡、配图、子图结局改工具 artifact + 图 state；不再用 ContextVar 收集器；
+- **流消费**：`agent.astream` + `wrap_tool_call` 自定义事件替代自写 `stream_consumer`；
+  Trace 仍只暴露中文标签，不暴露工具名/参数/原文；
+- **记忆**：`checkpointer`（`thread_id=session_id`）+ `SummarizationMiddleware` 承担模型上下文；
+  `chat_message` 保留为持久展示/审计投影（checkpoint TTL 只有 7 天，不能代替历史存储）；
+- **表单**：工具内 `interrupt()` + `Command(resume=...)` 替代 `form_result` 分支与 Redis 认领；
+  **写操作的确认卡片仍由 Java 承担**（资损红线），HITL 只用于字段收集；
+- **接地 / 对账 / usage**：位置迁到 `after_agent` / callback，判据与 sink 逻辑保留；
+- **保留自研**：入口护栏与敏感主题短路、暂停 / 墙钟 / token 预算、`ToolError` 失败语义、
+  票据身份链、Trace 脱敏、D43 的失败/缓存语义、检索图内部实现。
+
+**契约变更**：
+
+- gRPC：新增 `interrupt` 事件与 resume 入口（`Converse` 增字段或独立 `Resume` RPC，
+  具体在 architecture D48 定稿）；`proto/agent.proto` 与 ItsMyGo 同步；
+- HTTP / SSE：新增 `interrupt` 事件与 `/query/resume`；
+- `chat_message` / `query_runs`：只加不删；读侧对新字段按空值兼容；
+- `run_main_agent` 的 12 键返回保持不变；resume 走独立入口。
+
+**验收**：
+
+- 每个 Phase 独立提交、可回滚；Phase 1–3 外部契约不变，Phase 4–7 的契约变更按文档同步；
+- 每阶段 pytest 全量 + regression 全绿；守卫、compileall、diff-check 通过；
+- 评测 `full × 3` 通过率不低于基线 5%，记录 Recall/MRR/groundedness/成本；
+- 联合栈端到端：普通问答、工具调用、商品卡、表单 interrupt/resume、暂停、删会话、重启恢复；
+- 文档同步 requirements / architecture / implementation / structure / HANDOFF / README。
+
+**明确不做**：
+
+- 不把票据 / userId 放进模型可见参数，不让模型直接执行写操作；
+- 不对写操作启用自动重试；不把可预期业务失败改成抛异常；
+- 不删除 Trace 脱敏，不把工具名/参数/返回原文暴露给前端；
+- 不为框架化改动检索图的 gold / Recall 口径。
+
+**风险**：checkpointer 在关键路径上写 Mongo（故障时降级内存 saver，resume 不可用）；
+Summarization 改变长会话上下文与成本；interrupt/resume 需要 Java 同版本；delta 实时化可能
+造成 UI 闪烁（先默认关闭，前端验证后再开）。
+
 ## 3. 非功能需求（NFR）
 
 ### 3.1 延迟与吞吐
@@ -1130,7 +1181,11 @@ CI 起 Milvus 容器（Milvus 集成用例在 CI 自动 SKIP）。
 2. **多租户排期**：会话已隔离，但账本/运行记录/成本归因与完整 A/B 验收未排期；
 3. **供应商与计价维护**：模型供应商价格表是快照，需人工跟；`qwen3-vl-plus` 与
    `qwen3.7-text-embedding` / `qwen3.7-text-rerank` 已按同档旧型号**暂估**，待核价；
-4. **商品规模上限**：语义索引在内存（TTL 300s），商品量大后需迁 Milvus——触发条件待定。
+4. **商品规模上限**：语义索引在内存（TTL 300s），商品量大后需迁 Milvus——触发条件待定；
+5. **框架化后的历史保留**：checkpointer 现为 7 天 TTL + `chat_message` 持久投影（推荐）；
+   是否改为延长 checkpoint TTL 并取消投影，待 Phase 4 实测存储成本后定；
+6. **delta 实时化**：改 `astream` 后可做真正逐 token；是否默认开启需前端验证闪烁与回放行为；
+7. **interrupt/resume 契约**：`Converse` 加字段还是新增 `Resume` RPC，需与 ItsMyGo 同版本定稿。
 
 （原阶段的三个待定问题——Java 侧状态、主 agent tool calling 模型、proto 与订单契约——均已落地，
 见 [docs/architecture.md](architecture.md) §6。）

@@ -23,6 +23,12 @@ from app.agent.runtime.trace_labels import TRACE_TOOL_LABELS as _TRACE_TOOL_LABE
 
 globals().update({k: v for k, v in vars(_ma).items() if not k.startswith("__")})
 globals().update({k: v for k, v in vars(_turn).items() if not k.startswith("__")})
+
+
+def _tool_names(tools) -> set:
+    """D48 起工具是 StructuredTool；统一按 name 比较，别依赖 __name__。"""
+    return {getattr(tool_obj, "name", getattr(tool_obj, "__name__", ""))
+            for tool_obj in tools}
 globals().update({k: v for k, v in vars(_events).items() if not k.startswith("__")})
 globals().update({k: v for k, v in vars(_rag_tool).items() if not k.startswith("__")})
 
@@ -87,9 +93,9 @@ def _check_fact_ledger() -> list:
 def _check_report_tool_on_main_agent() -> list:
     """回归：消费报告是主 agent 直接工具，不在订单工具组里。"""
     problems: list = []
-    if get_consumption_report not in MAIN_AGENT_TOOLS:
+    if "get_consumption_report" not in _tool_names(MAIN_AGENT_TOOLS):
         problems.append("get_consumption_report 没挂到主 agent tools")
-    if get_consumption_report in ORDER_TOOLS:
+    if "get_consumption_report" in _tool_names(ORDER_TOOLS):
         problems.append("get_consumption_report 仍挂在订单工具组")
     prompt = load_prompt("main_agent")
     if "由你直接调用" not in prompt or "get_consumption_report" not in prompt:
@@ -101,7 +107,7 @@ def _check_report_tool_on_main_agent() -> list:
 def _check_policy_tool_wired() -> list:
     """回归：平台政策工具已直连主 agent，提示词要求引用政策章节。"""
     problems: list = []
-    if search_platform_policy not in MAIN_AGENT_TOOLS:
+    if "search_platform_policy" not in _tool_names(MAIN_AGENT_TOOLS):
         problems.append("search_platform_policy 没挂到主 agent tools")
     prompt = load_prompt("main_agent")
     if "search_platform_policy" not in prompt:
@@ -117,7 +123,7 @@ def _check_policy_tool_wired() -> list:
 def _check_profile_tool_wired() -> list:
     """回归：画像工具已直连主 agent，提示词要求先读画像。"""
     problems: list = []
-    tool_names = {getattr(t, "__name__", "") for t in MAIN_AGENT_TOOLS}
+    tool_names = _tool_names(MAIN_AGENT_TOOLS)
     if "get_user_profile" not in tool_names:
         problems.append("get_user_profile 没挂到主 agent tools")
     prompt = load_prompt("main_agent")
@@ -130,7 +136,7 @@ def _check_profile_tool_wired() -> list:
 def _check_guide_tools_wired() -> list:
     """回归：商品导购工具已直连主 agent，提示词不再派发 product-guide。"""
     problems: list = []
-    tool_names = {getattr(t, "__name__", "") for t in MAIN_AGENT_TOOLS}
+    tool_names = _tool_names(MAIN_AGENT_TOOLS)
     for name in ("get_user_profile", "search_products",
                  "semantic_search_products", "list_categories"):
         if name not in tool_names:
@@ -156,7 +162,7 @@ def _check_search_product_kb_wrapper() -> list:
     _rag_tool._rag_task = lambda payload: (
         captured.update(payload) or {"messages": [AIMessage(content="检索答案")]})
     try:
-        out = search_product_kb("怎么装")
+        out = search_product_kb.func("怎么装")
     finally:
         _rag_tool._rag_task = real
     if out != "检索答案":
@@ -172,8 +178,7 @@ def _check_main_agent_tools_and_builder() -> list:
     expected = [search_product_kb, *PRODUCT_GUIDE_TOOLS, search_platform_policy,
                 *ORDER_TOOLS, request_refund_reason_form, request_address_edit_form,
                 get_consumption_report, search_tone_faq]
-    missing = [getattr(t, "__name__", str(t)) for t in expected
-               if t not in MAIN_AGENT_TOOLS]
+    missing = sorted(_tool_names(expected) - _tool_names(MAIN_AGENT_TOOLS))
     if missing:
         problems.append(f"主 agent 工具缺：{missing}")
     captured: dict = {}
@@ -199,12 +204,16 @@ def _check_main_agent_tools_and_builder() -> list:
         problems.append("主 agent 仍在注册 subagent")
     if captured.get("checkpointer") is not None:
         problems.append("主 agent 不应接 checkpointer")
+    middleware_names = {type(m).__name__ for m in (captured.get("middleware") or [])}
+    for name in ("ToolCallLimitMiddleware", "ToolErrorMiddleware"):
+        if name not in middleware_names:
+            problems.append(f"主 agent 缺少安全网中间件：{name}")
     return problems
 
 def _check_tone_faq_wired() -> list:
     """回归：话术检索工具挂到主 agent，且提示词要求组织回复前先检索。"""
     problems: list = []
-    if search_tone_faq not in MAIN_AGENT_TOOLS:
+    if "search_tone_faq" not in _tool_names(MAIN_AGENT_TOOLS):
         problems.append("search_tone_faq 没挂到主 agent tools")
     prompt = load_prompt("main_agent")
     if "search_tone_faq" not in prompt:

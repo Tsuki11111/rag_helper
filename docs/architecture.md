@@ -233,12 +233,13 @@ agent 工具 prepare（只生成草稿，不执行） → Java 落 agent_actions
 | 产品名目录（`kb_item_names`）「先来先占」 | 同名产品多文档时不互相顶占；撤回按 `kb_chunks` 反查重建 | 主键仍是 `item_name`，目录里只保留先来文档；多文档并存需改主键（停机迁移） |
 | 工具失败三分（未授权 / 暂时故障 / 业务拒绝）+ 只读重试、写操作永不重试 | 暂时故障靠重试自愈；写操作重试会生成重复草稿/消息 | 写操作失败要用户重来；重试只覆盖只读工具（查订单/目录/地址） |
 | 动作前预检（SKU / 库存 / 地址 / 订单状态） | 提前拦住必然被 Java 拒绝的动作，减少无效确认卡片 | 预检是 best-effort：目录接口一次最多 200 条，超过上限时跳过缺失商品校验 |
+| 控制面尽量交给框架，业务红线留在外面 | 流式、恢复、摘要、工具契约用框架原语，减少自研等价实现 | checkpointer 在关键路径写 Mongo；框架事件默认带工具名/参数，必须经 Trace 适配层脱敏 |
 
 完整设计取舍与逐项理由见 [implementation.md](implementation.md) §11。
 
 ---
 
-## 6. 决策记录（D1–D47）
+## 6. 决策记录（D1–D48）
 
 > 原 `docs/decisions-evolution.md` 已并入本节。现状备注截至 2026-11-05。
 
@@ -291,6 +292,7 @@ agent 工具 prepare（只生成草稿，不执行） → Java 落 agent_actions
 | D45 | **主循环去 deepagents，改 LangChain `create_agent`；product-kb 包成 `search_product_kb` 工具，order-service 先做工具组** | deepagents 只剩 `task` 一层间接：product-kb 是编译好的图、order-service 是 9 个工具，二者都可以直接以工具形态挂到主 agent；去掉一层串行 LLM / task 转述，事件映射也更简单。`create_agent` 已提供 model↔tools 循环与流式，deadline / stop / usage / 表单 / 票据仍在业务层，不需要自写 StateGraph。order-service 的隔离价值用 eval 验证，保留升级为 LangGraph 子图的路径 | 2026-12-05 落地；`MAIN_AGENT_TOOLS` = search_product_kb + 导购 4 + 政策 1 + ORDER_TOOLS 9 + 表单 2 + 消费报告 + 话术；`create_agent` 不接 checkpointer；`stream(subgraphs=True)` 保持 3 元 chunk，移除 task / subagent 分支；删除 `deepagents` 依赖与四个 subagent 包装；A/B（TTFT / p50/p95 / tokens / 工具选择准确率）待联合环境 |
 | D46 | **测试代码与生产代码彻底分离：`app/` 不含 `_check_*` / 非入口 `__main__`，全部 pytest；历史用例迁 `tests/regression/`，手工联调迁 `scripts/dev/`** | Python 的 `app/` + `tests/` 已等价 Java 的 `src/main` + `src/test`，真正的问题是 51 个 `_check_*`（约 2346 行）和 50 个 `__main__` 块（约 1462 行）内嵌在生产模块里；`app/core/regression.py` 又是第二套 runner，CI 要双跑。做法是机械搬迁：保留原 docstring、事故注释和「空列表 = 通过」契约；测试目录**不镜像 `app/`**，避免目录重构时连带移动测试文件；守卫用例禁止新增内嵌测试。D41/D42 的「双入口、随触达迁移」由本条收口 | 2026-12-05 落地；pytest **230 passed / 30 skipped**，`pytest -m regression` **44 passed / 8 skipped**；删除 `app/core/regression.py`；CI 只跑 pytest；手工块在 `scripts/dev/` |
 | D47 | **单 Agent 下的 `app/agent/` 按运行时角色切分：`api / tools / runtime / memory / context / common / main_agent.py`，不再按「子智能体 / 能力包」划分；`tools/<域>/` 承载工具完整实现，内部不再复制 `api/application/domain/infrastructure` 四层骨架** | D45 去掉 subagent 后，`capabilities/` 只是 `subagents/` 的改名，四个包仍是四套「小应用」骨架；单 agent 下它们只是工具域的实现细节，不是独立应用。顶层按角色切，读者才能从目录直接看出请求链路。工具按业务域包在 `tools/` 下，但不再为每个域复制四层骨架；本轮 ContextVar 单独放 `context/`（有 set/reset 生命周期，不能埋进无状态的 `common/`），跨轮持久状态放 `memory/`，票据身份下沉 `app/core/tool_context.py`，修掉 `app/clients` 反向依赖 agent 的倒挂。测试目录仍不镜像 app（D46） | 2026-12-05 分三增量落地（`faf740a` / `9a529be` / `9fb06cb`）：顶层迁移 → 骨架折叠 + context/common 下沉 → memory/forms/main_agent 拆分；收尾把 `main_agent.py` 提到 `app/agent/` 顶层；`main_agent.py` 1052 → 268 行；pytest **232 passed / 30 skipped**，`-m regression` **44 passed / 8 skipped**；依赖方向 `api → main_agent → runtime → tools → memory`，`context` / `common` 为叶子层 |
+| D48 | **全量框架化：工具 `@tool` + `args_schema`、上下文 `context_schema` / `ToolRuntime`、产物 artifact、流 `astream` + middleware、记忆 checkpointer + `SummarizationMiddleware`、表单 `interrupt()` / resume；保留票据、写确认、Trace 脱敏、暂停/墙钟与 `ToolError` 语义** | 主 agent 目前只用 `create_agent` 的 model↔tools 循环，流消费、上下文、收集器、表单、记忆全是自研等价实现；框架原语在工具契约、恢复、摘要上更成熟，用户明确要求全面配合框架并允许契约变更。D45 的取舍是「控制面不交给框架」，本决策只推翻这一层，不改变「主 agent 唯一嘴」与 Java 写操作红线 | 2026-12-05 启动，Phase 1–7 分阶段落地；Phase 1–3 外部契约不变，Phase 4–7 的 interrupt/resume 与 proto 变更同 ItsMyGo 发布；checkpointer 用现有 `MongoDBSaver`（7 天 TTL + 内存降级），`chat_message` 保留为持久展示投影；评测 `full×3` 为硬门禁 |
 
 **三条业务红线**（做任何业务工具 / 子图时都成立）：
 1. LLM / RAG **永远不直接写业务库**——只能「提议动作」，由 Java 校验并执行；

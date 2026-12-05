@@ -9,6 +9,9 @@ import app.agent.tools.order.query as _mod
 
 globals().update({k: v for k, v in vars(_mod).items() if not k.startswith("__")})
 
+# D48：工具已包装成 StructuredTool；本文件测业务行为，直接取回底层函数。
+query_orders = _mod.query_orders.func
+
 
 def _check_order_service_tools() -> list:
     """订单查询工具：无票据不发请求、有票据带对头/体、返回格式化、异常降级。"""

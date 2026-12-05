@@ -8,6 +8,9 @@ import app.agent.tools.product_guide.profile_tools as _mod
 
 globals().update({k: v for k, v in vars(_mod).items() if not k.startswith("__")})
 
+# D48：工具已包装成 StructuredTool；本文件测业务行为，直接取回底层函数。
+get_user_profile = _mod.get_user_profile.func
+
 
 def _check_user_profile_tool() -> list:
     """回归：路径/只读、正常摘要、冷启动与错误降级。"""

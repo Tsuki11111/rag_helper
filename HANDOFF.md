@@ -82,6 +82,8 @@
   `main_agent.py / api / runtime / context / memory / common / tools`，四个工具域折叠
   `api/application/domain/infrastructure` 四层骨架；`context` 独立承接本轮 ContextVar，
   `memory` 承接跨轮策略，票据下沉 `app/core/tool_context.py`（§3.145，architecture D47）。
+- **框架化 Phase 1（2026-12-05）**：19 个工具改 `@tool` + `args_schema`，
+  `build_main_agent` 加工具调用上限与异常兜底中间件；工具名/参数名不变（§3.146，D48）。
 
 **下一步**：新业务能力 / 月末演示场景；评估按
 [docs/evaluation-plan.md](docs/evaluation-plan.md) 推进，需求与里程碑见
@@ -5446,6 +5448,31 @@ CI 要跑 `pytest` + `python -m app.core.regression` 两步。Python 的 `app/` 
 
 **刻意没改**：运行时行为与对外契约；usage 归因键 `rag_subagent`（遥测口径，理由同
 §3.143）；日志节点名 `main_agent`；`tests/` 不镜像 app（D46）。
+
+### 3.146 框架化 Phase 1：工具 @tool + 安全网中间件（D48，2026-12-05）
+
+**背景**：D48 全量框架化的第一步。现有 19 个工具都是普通函数，`create_agent` 自动转换时
+`parse_docstring=False`，批量工具 `order_nos` 生成空 schema、`prepare_order.items` 只是泛型
+object，模型只能靠 docstring 猜结构；同时 `recursion_limit=9999` 几乎没有循环上限。
+
+**改动**：
+- 19 个工具全部加 `@tool` + Pydantic `args_schema`；工具名、参数名、docstring 语义不变。
+  - `prepare_order`：嵌套 `OrderItem`（productId / skuId / quantity）；
+  - `prepare_refunds` / `prepare_urge_shipments` / `prepare_urge_refunds`：
+    `order_nos: list[str]`，兼容字符串入参（schema 校验前按分隔符切分）；
+  - 其余工具补字段描述（search_products / query_orders / report / top_k / 表单等）。
+- 约束只做类型与描述，不把业务边界搬进 Pydantic（数量 1–99、批量 10 单仍由
+  `OrderActionService` 校验），避免改变现有错误文案。
+- `build_main_agent` 增加 `ToolCallLimitMiddleware(run_limit=40)` 与
+  `ToolErrorMiddleware`；后者只兜未捕获异常，业务失败仍返回 `ToolError` 字符串。
+- `runtime/forms.py` 的表单回传改 `prepare_refund.invoke({...})`；测试里的假工具同步改
+  `@tool`，其余直接调用改为 `.func(...)`。
+
+**验证**：pytest **233 passed / 30 skipped**；`-m regression` **44 passed / 8 skipped**；
+守卫 2 passed；`compileall app tests scripts` 与 `git diff --check` 通过。
+
+**刻意没改**：工具名/参数名、提示词、`TRACE_TOOL_LABELS`、`ToolError` 语义、
+写操作不重试；`ToolCallLimit` 只是安全网，不是主要刹车（墙钟预算仍在）。
 
 ## 4. 已知陷阱（踩过的坑，务必注意）
 

@@ -7,10 +7,20 @@
 
 用于客服对话里的「我今年花了多少钱 / 帮我看看这个月消费」这类问题。
 """
+from langchain_core.tools import tool
+from pydantic import BaseModel, Field
+
 from app.clients.its_mygo_client import call
 
 _PERIOD_LABEL = {"month": "本月", "year": "本年"}
 
+
+class _ReportArgs(BaseModel):
+    period: str = Field("month", description="month（按月，默认）/ year（按年）")
+    date: str = Field("", description="指定月份 YYYY-MM 或年份 YYYY；不传则取最近一个月/年")
+
+
+@tool("get_consumption_report", args_schema=_ReportArgs)
 def get_consumption_report(period: str = "month", date: str = "") -> str:
     """查询当前登录用户的个人消费报告（金额、订单数、品类/店铺/商品排行）。
 

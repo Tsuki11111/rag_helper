@@ -8,6 +8,9 @@ import app.agent.tools.report as _mod
 
 globals().update({k: v for k, v in vars(_mod).items() if not k.startswith("__")})
 
+# D48：工具已包装成 StructuredTool；本文件测业务行为，直接取回底层函数。
+get_consumption_report = _mod.get_consumption_report.func
+
 
 def _check_consumption_report() -> list:
     """回归：参数正确、金额只来自接口、空数据/错误都有可读文案。"""
