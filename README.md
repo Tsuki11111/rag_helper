@@ -133,6 +133,7 @@ PDF/MD
 - `search_product_kb` 包住编译好的检索图（`get_retrieval_app()`，不接 checkpointer），返回紧凑答案；配图经结构化侧通道进入 final 与历史存档。
 - 导购 4 个、政策 1 个、订单 9 个、表单 2 个、消费报告、话术直接挂 `MAIN_AGENT_TOOLS`；订单工具只 prepare，Java 确认执行。
 - 主 Agent 接 checkpointer（`thread_id=session_id`），模型上下文由检查点 + `SummarizationMiddleware` 维护；`chat_message` 仍是持久展示 / 审计投影。deadline、停止、usage、票据仍在业务层。
+- 中间件分工：工具调用上限 / 未捕获异常兜底（`ToolCallLimitMiddleware` / `ToolErrorMiddleware`）、Trace 走 custom stream（`TraceToolMiddleware`）、终稿接地在循环结束后改写（`GroundingMiddleware.after_agent`，fail-open）。
 
 ### 5. 一轮 `Converse` 的生命周期
 

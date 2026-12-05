@@ -6,7 +6,7 @@
 import time
 from dataclasses import dataclass, field
 
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage
 
 from app.agent.common.events import build_turn_result
 from app.agent.context import (
@@ -22,7 +22,6 @@ from app.agent.runtime.answer_reconcile import (
     _reconcile_reply_images,
     _reconcile_reply_products,
 )
-from app.agent.runtime.grounding import ground_reply
 from app.agent.runtime.stream_consumer import (
     FormInterrupted as _FormInterrupted,
     PausedByUser as _PausedByUser,
@@ -283,18 +282,14 @@ def _find_history_product(messages: list) -> dict:
     return {}
 
 
-def _grounding_user_text(messages: list) -> str:
-    """终稿接地用的用户侧事实来源：最近几轮用户原话 + 本轮问题。
-
-    只看本轮会把「上一轮用户给的订单号/型号」当成无依据而删掉；多轮复述是
-    正常客服场景。工具台账仍以本轮为准，这里只补用户亲口说过的事实。
-    """
-    texts = [
-        str(m.content or "").strip()
-        for m in messages
-        if isinstance(m, HumanMessage) and str(m.content or "").strip()
-    ]
-    return "\n".join(texts[-5:])[-4000:]
+def _last_grounding(messages: list) -> dict:
+    """取最后一条 AI 回复上挂的 grounding metadata（GroundingMiddleware 写入）。"""
+    for message in reversed(messages or []):
+        if isinstance(message, AIMessage) and not (message.tool_calls or []):
+            meta = (message.additional_kwargs or {}).get("grounding")
+            if isinstance(meta, dict):
+                return meta
+    return {}
 
 
 def _aggregate_sub_evidence(sub_outcomes: list) -> tuple:
@@ -380,7 +375,6 @@ def _execute_turn(ctx: _TurnContext, messages: list, t0: float, agent,
     """
     reply, error_msg, outcome = "", "", "answered"
     interrupted: dict = {}
-    fact_ledger = [{"tool": "user", "content": ctx.message or ""}]
     grounding_meta: dict = {}
     collectors = open_collectors()
     turn_context = TurnContext(
@@ -412,24 +406,14 @@ def _execute_turn(ctx: _TurnContext, messages: list, t0: float, agent,
                     stream_output=ctx.stream_output,
                     context=turn_context,
                     thread_id=ctx.session_id,
-                    fact_ledger=fact_ledger,
                     resume=resume)
                 reply = _last_reply(final_messages,
                                     since=_reply_since(final_messages, ctx.message))
                 if not reply:
                     outcome, error_msg = "error", "主 agent 没有产出回复"
-                # 终稿接地校验：只在这一轮确实有用户可见回复时跑；校验/修复都在
-                # 本轮 usage_context 内，调用会入账并受整轮预算约束。
-                if reply and outcome == "answered":
-                    try:
-                        reply, grounding_meta = ground_reply(
-                            reply, fact_ledger, _grounding_user_text(messages))
-                    except Exception as e:
-                        # 校验器自身异常绝不能把能答的题拖成错误（fail-open）
-                        logger.warning(
-                            f"[{NODE_NAME}] 终稿接地校验异常（保留原文）："
-                            f"{type(e).__name__}: {e}")
-                        grounding_meta = {"error": f"{type(e).__name__}: {e}"}
+                # 接地已由 GroundingMiddleware 在 after_agent 完成（同 id 替换终稿），
+                # 这里只取回 metadata 供 query_runs 落库。
+                grounding_meta = _last_grounding(final_messages)
             except _FormInterrupted as e:
                 # 表单工具在 interrupt 处挂起：本轮先结束，等用户提交后 resume
                 interrupted = e.payload

@@ -28,7 +28,7 @@ from langchain.agents.middleware import (
 from langchain.agents.middleware.types import ToolCallRequest
 
 from app.agent.context import TurnContext
-from app.agent.middleware import TraceToolMiddleware
+from app.agent.middleware import GroundingMiddleware, TraceToolMiddleware
 
 from app.agent.runtime.internal_events import _run_internal_event
 from app.agent.runtime.turn import (
@@ -127,6 +127,8 @@ def build_main_agent(checkpointer=None):
         ToolErrorMiddleware(on_error=_on_tool_error),
         # 工具开始/结束写成 custom stream，替代 stream_consumer 的 updates 推断
         TraceToolMiddleware(),
+        # 主 agent 循环结束后做终稿接地（after_agent；fail-open）
+        GroundingMiddleware(),
     ]
     if checkpointer is not None:
         # 框架负责长会话压缩；摘要调用也走带记账 callback 的客户端，进 llm_usage。

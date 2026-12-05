@@ -2,7 +2,7 @@
 from langchain.messages import AIMessage, HumanMessage
 
 from app.agent.runtime.grounding import deterministic_issues
-from app.agent.runtime.turn import _grounding_user_text
+from app.agent.middleware.grounding import grounding_user_text
 
 
 def test_grounding_user_text_keeps_history():
@@ -12,7 +12,7 @@ def test_grounding_user_text_keeps_history():
         HumanMessage(content="那它什么时候到"),
     ]
 
-    text = _grounding_user_text(messages)
+    text = grounding_user_text(messages)
 
     assert "202611070001" in text
     assert "那它什么时候到" in text

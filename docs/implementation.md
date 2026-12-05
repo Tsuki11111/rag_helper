@@ -1013,6 +1013,12 @@ PatchToolCalls / UnsupportedContent）；主 agent 只保留业务需要的 19 �
 `ToolRuntime[...] | None` 不会被 LangChain 1.x 识别，改为非 union 注解并声明进
 `args_schema`，`search_product_kb` 的联网开关 / 证据采集因此真正生效。
 
+**D48 Phase 6（2026-12-05）**：终稿接地迁到 `GroundingMiddleware.after_agent`：
+从图 state 取本轮事实台账，`ground_reply` 改写终稿后用同 id `AIMessage` 替换，
+metadata 写进 `additional_kwargs.grounding`；`_execute_turn` 只取 metadata。
+`stream_consumer` 删除 `fact_ledger` 参数与 tool_call_id 映射。`answer_reconcile`、
+`usage_context` 与 collectors 仍留在 runner / ContextVar（理由见 HANDOFF §3.151）。
+
 `search_product_kb` 的契约：
 
 - 入参 `query: str`（用户原话 + 已知型号，越具体越好）；
@@ -1390,9 +1396,9 @@ agent.stream({"messages": messages},
 资料没有」写成「手册没有」，或补上工具没给的价格、型号、外观、步骤顺序。在整轮
 收尾加最后一道闸，只允许转述本轮工具真正返回过的内容。
 
-- **事实台账**：`runtime/stream_consumer.py::consume_stream` 收集主层 `ToolMessage`
-  （子 agent 的 `task` 归还记作 `task:<name>`），加上用户原话，得到
-  `[{tool, content}]`；子 agent 内部的工具返回不在主层，因此不单独收集。
+- **事实台账**：`middleware/grounding.py::_fact_ledger` 从图 state 里取**最后一条
+  用户消息之后**的 `ToolMessage`（按 tool_call_id 标回工具名），加上用户原话，得到
+  `[{tool, content}]`；历史轮次的工具返回不混进来。
 - **确定性核对**：`runtime/grounding.py` 用正则抓金额、10 位以上订单/物流号、
   型号（2 字母 + 2 数字）；金额按数值比较，订单/型号按 NFKC + 去符号后的包含比较；
   台账和用户原话都找不到即 `critical`。这一步零模型调用，步骤号（「第 2 步」）不误伤。
@@ -1407,8 +1413,11 @@ agent.stream({"messages": messages},
   `error/skipped` 写进 `query_runs.grounding`。metadata 含
   `checked/verifier_used/repair_used/deterministic_issues/unsupported/remaining_issues/model`，
   便于统计「改了多少」。
-- **接入点**：`_execute_turn` 在 `outcome=answered` 后调用，修复后的文本再走图片/
-  商品卡对账，因此配图与商品卡按最终回复裁剪；拒答/未答不校验。
+- **接入点（D48 Phase 6）**：`GroundingMiddleware.after_agent` 在主 agent 循环正常
+  结束后调用，用同 id 的 `AIMessage` 替换终稿，并把 metadata 写进
+  `additional_kwargs.grounding`；`_execute_turn` 只负责取回 metadata。表单 interrupt、
+  用户暂停、超时中断都不会触发 `after_agent`，与旧口径一致。修复后的文本仍由
+  `_finalize_turn` 做图片/商品卡对账，因此配图与商品卡按最终回复裁剪；拒答/未答不校验。
 - **配置**（[grounding_config.py](../app/conf/grounding_config.py)）：
   `REPLY_GROUNDING_ENABLED`、`REPLY_VERIFIER_MODEL`（默认 `deepseek-flash`）、
   `REPLY_VERIFIER_MIN_TOOL_CHARS / MIN_REPLY_CHARS / MAX_LEDGER_CHARS / MAX_TOOL_CHARS`。

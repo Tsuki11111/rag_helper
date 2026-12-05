@@ -18,6 +18,7 @@ app/
     api/                    # 对外 HTTP/gRPC 适配（query / grpc / eval / proto）
     middleware/             # LangChain 中间件
       trace.py              #   工具开始/结束 → custom stream（不暴露工具名/参数）
+      grounding.py          #   after_agent 终稿接地（改写终稿 + metadata，fail-open）
     runtime/                # 一轮执行骨架
       turn.py               #   _TurnContext / 护栏 / 敏感 / 表单恢复 / execute / finalize
       internal_events.py    #   Java 内部事件（催发货 / 催退款 / 下单确认）

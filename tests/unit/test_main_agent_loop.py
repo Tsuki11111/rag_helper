@@ -42,14 +42,12 @@ def test_create_agent_calls_tool_and_maps_events():
                          middleware=[TraceToolMiddleware()])
 
     events: list = []
-    ledger: list = []
     final_messages = _consume_stream(
-        agent, [HumanMessage(content="怎么装")], events.append, fact_ledger=ledger)
+        agent, [HumanMessage(content="怎么装")], events.append)
 
     assert events == [
         {"type": "step", "kind": "tool", "agent": "买小购", "detail": "检索产品资料"},
         {"type": "step", "kind": "result", "agent": "买小购", "detail": "已完成"},
         {"type": "step", "kind": "reply", "agent": "买小购", "detail": "生成回复（2 字符）"},
     ]
-    assert ledger == [{"tool": "search_product_kb", "content": "图 1 是安装示意"}]
     assert getattr(final_messages[-1], "content", "") == "完成"

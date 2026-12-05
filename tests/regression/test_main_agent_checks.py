@@ -64,26 +64,21 @@ def _check_history_product_context() -> list:
     return problems
 
 def _check_fact_ledger() -> list:
-    """离线自测：_consume_stream 把主层工具返回收进事实台账，且能标注来源。"""
+    """离线自测：GroundingMiddleware 从 state 取事实台账，且能标注来源。"""
     problems = []
+    import app.agent.middleware.grounding as _grounding_mw
 
-    class _FakeAgent:
-        def stream(self, input_, stream_mode=None, subgraphs=None, **kwargs):
-            yield ((), "updates", {"model": {"messages": [AIMessage(
-                content="", tool_calls=[{"name": "search_product_kb", "args": {
-                    "query": "查烫金机"},
-                    "id": "t1"}])]}})
-            yield ((), "updates", {"tools": {"messages": [
-                ToolMessage(content="工具返回内容", tool_call_id="t1")]}})
-            yield ((), "values", {"messages": [HumanMessage(content="q"),
-                                                AIMessage(content="最终")]})
-
-    ledger: list = []
-    _consume_stream(_FakeAgent(), [], lambda ev: None, fact_ledger=ledger)
+    messages = [
+        HumanMessage(content="q"),
+        AIMessage(content="", tool_calls=[{"name": "search_product_kb", "args": {
+            "query": "查烫金机"}, "id": "t1"}]),
+        ToolMessage(content="工具返回内容", tool_call_id="t1"),
+    ]
+    ledger = _grounding_mw._fact_ledger(messages)
     if not ledger:
         problems.append("事实台账为空：主层 ToolMessage 没有被收集")
     else:
-        first = ledger[0]
+        first = ledger[1] if len(ledger) > 1 else {}
         if first.get("tool") != "search_product_kb":
             problems.append(f"工具返回的来源标注不对：{first.get('tool')!r}")
         if "工具返回内容" not in (first.get("content") or ""):
@@ -205,7 +200,8 @@ def _check_main_agent_tools_and_builder() -> list:
     if captured.get("checkpointer") is not None:
         problems.append("主 agent 不应接 checkpointer")
     middleware_names = {type(m).__name__ for m in (captured.get("middleware") or [])}
-    for name in ("ToolCallLimitMiddleware", "ToolErrorMiddleware", "TraceToolMiddleware"):
+    for name in ("ToolCallLimitMiddleware", "ToolErrorMiddleware",
+                 "TraceToolMiddleware", "GroundingMiddleware"):
         if name not in middleware_names:
             problems.append(f"主 agent 缺少中间件：{name}")
     return problems

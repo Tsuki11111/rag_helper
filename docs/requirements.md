@@ -1009,12 +1009,13 @@ CI 起 Milvus 容器（Milvus 集成用例在 CI 自动 SKIP）。
 - `chat_message` / `query_runs`：只加不删（新增 `query_runs.interrupted`），读侧按空值兼容；
 - `run_main_agent` 的 12 键返回保持不变；resume 仍走 `form_result` 参数。
 
-**进度（2026-12-05）**：Phase 1–5 已落地（工具 / 上下文 / custom stream /
-checkpointer + 摘要 / 表单 interrupt-resume），外部契约保持不变；Phase 6–7 待做。
+**进度（2026-12-05）**：Phase 1–6 已落地（工具 / 上下文 / custom stream /
+checkpointer + 摘要 / 表单 interrupt-resume / 接地迁 `after_agent`），外部契约保持不变；
+Phase 7（全量验证与评测）待做。
 
 **验收**：
 
-- 每个 Phase 独立提交、可回滚；Phase 1–5 外部契约不变，Phase 6–7 若改契约按文档同步；
+- 每个 Phase 独立提交、可回滚；Phase 1–6 外部契约不变；
 - 每阶段 pytest 全量 + regression 全绿；守卫、compileall、diff-check 通过；
 - 评测 `full × 3` 通过率不低于基线 5%，记录 Recall/MRR/groundedness/成本；
 - 联合栈端到端：普通问答、工具调用、商品卡、表单 interrupt/resume、暂停、删会话、重启恢复；

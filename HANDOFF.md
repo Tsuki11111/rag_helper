@@ -82,12 +82,12 @@
   `main_agent.py / api / runtime / context / memory / common / tools`，四个工具域折叠
   `api/application/domain/infrastructure` 四层骨架；`context` 独立承接本轮 ContextVar，
   `memory` 承接跨轮策略，票据下沉 `app/core/tool_context.py`（§3.145，architecture D47）。
-- **框架化 Phase 1–5（2026-12-05）**：19 个工具改 `@tool` + `args_schema`；
+- **框架化 Phase 1–6（2026-12-05）**：19 个工具改 `@tool` + `args_schema`；
   `TurnContext` 走 `context_schema`；工具执行流走 custom stream；主 agent 接
   checkpointer（thread_id=session_id）+ `SummarizationMiddleware`，旧会话用
   `chat_message` 播种一次；表单改 `interrupt()` + `Command(resume=...)`，
-  外部 Converse / FormResult 契约不变（§3.146–§3.150，D48）。
-  下一步 Phase 6：grounding / reconcile / usage 收口 + 清理死代码。
+  外部 Converse / FormResult 契约不变；终稿接地迁到 `after_agent` 中间件
+  （§3.146–§3.151，D48）。下一步 Phase 7：全量评测与联合栈验证。
 
 **下一步**：新业务能力 / 月末演示场景；评估按
 [docs/evaluation-plan.md](docs/evaluation-plan.md) 推进，需求与里程碑见
@@ -5594,6 +5594,42 @@ checkpointer / 摘要完全没用上。D48 定下「checkpointer 管模型状态
   但还没有代码级硬隔离。
 - `interrupt` 依赖 checkpointer；Mongo 降级到 `InMemorySaver` 后进程重启会丢挂起表单，
   此时 `form_result` 返回「表单已失效」，用户重新发起即可。
+
+### 3.151 框架化 Phase 6：终稿接地迁 `after_agent`（D48，2026-12-05）
+
+**背景**：Phase 3 之后 `_execute_turn` 仍在流消费结束后手动调 `ground_reply`，
+事实台账由 `stream_consumer` 边消费边收集。既然主循环已经是 LangGraph，
+接地属于「agent 正常结束后」的动作，应该挂到 `after_agent`。
+
+**改动**：
+- 新增 `app/agent/middleware/grounding.py::GroundingMiddleware`：
+  `after_agent` 从 state 取本轮事实台账（最后一条用户消息之后的 ToolMessage，
+  按 tool_call_id 标工具名）和最近 5 条用户原话，调 `ground_reply`；用**同 id**
+  `AIMessage` + `RemoveMessage` 替换终稿，metadata 写进
+  `additional_kwargs.grounding`；异常 fail-open。
+- `build_main_agent` 挂上 `GroundingMiddleware`；`_execute_turn` 不再调
+  `ground_reply`，只从最后一条 AI 消息取 metadata。
+- `stream_consumer` 删除 `fact_ledger` 参数与 tool_call_id→name 映射；
+  `_grounding_user_text` 迁到 middleware（`grounding_user_text`），测试同步。
+- 新增 `tests/unit/test_grounding_middleware.py`（5 条：同 id 替换、metadata、
+  fail-open、跳过工具调用/空回复、台账只取本轮）；回归 `_check_fact_ledger` 改为
+  直接测 middleware。
+
+**验证**：全量 pytest **247 passed / 30 skipped**；`-m regression`
+**44 passed / 8 skipped**；守卫 2 passed；`compileall` / `git diff --check` 通过。
+真实图表验证：`after_agent` 在 interrupt 时不触发、resume 后触发；tool 中间件栈
+下终稿被替换且检查点只有一条最终 AI 消息。
+
+**刻意保留在 runner**：
+- **answer_reconcile**（配图/商品卡按终稿裁剪）：它要把流式收集到的 artifact 与
+  最终回复、历史存档一起合并，属于「本轮 IO 收尾」，不是纯中间件逻辑；
+- **usage / 预算**：`usage_context` + tracking callback 已覆盖主 agent、摘要模型和
+  grounding 调用，框架没有等价的预算/归因原语；`by_node` 暂沿用 `main_agent`；
+- **collectors**（子图结局/配图/商品卡）：仍是 ContextVar，工具 artifact 迁移
+  需要改 `create_agent` state schema 和全部工具返回形态，风险大于收益，留作后续。
+
+**已知限制**：`after_agent` 只在图正常结束时触发；用户暂停、表单 interrupt、
+wall-clock 超时都不会接地 —— 与旧实现「只有拿到回复才校验」一致。
 
 ## 4. 已知陷阱（踩过的坑，务必注意）
 

@@ -1,13 +1,12 @@
 """主 agent 流消费：把 LangGraph chunk 映射成执行流事件与最终消息。"""
 import time
 
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage
 from langgraph.types import Command
 
 from app.agent.runtime.stream_buffer import DeltaBuffer
 from app.agent.runtime.trace_labels import TRACE_MAIN_AGENT
 from app.conf.budget_config import budget_config
-from app.core.logger import logger
 
 NODE_NAME = "main_agent"
 
@@ -32,7 +31,7 @@ def _text_content(message) -> str:
 
 def consume_stream(agent, messages: list, on_event, deadline: float = None,
                    stop_check=None, stream_output: bool = False,
-                   fact_ledger: list = None, context=None,
+                   context=None,
                    thread_id: str = None, resume: dict = None) -> list:
     """
     消费主 agent 的流：每一步映射成事件（step 事件是 M5 灰字 / gRPC Trace 的原料），
@@ -46,7 +45,6 @@ def consume_stream(agent, messages: list, on_event, deadline: float = None,
     表单挂起时抛 `FormInterrupted`，由 `runtime/turn.py` 收尾成「请填写表单」。
     """
     final_messages = messages or []
-    tool_names_by_id = {}
     delta_buffer = DeltaBuffer()
     modes = ["updates", "values", "custom"] + (
         ["messages"] if stream_output else [])
@@ -108,21 +106,9 @@ def consume_stream(agent, messages: list, on_event, deadline: float = None,
             if not isinstance(upd, dict):
                 continue
             for m in upd.get("messages") or []:
-                tool_calls = getattr(m, "tool_calls", None) or []
-                if tool_calls:
-                    # 只维护 tool_call_id → name 映射（事实台账用）；
-                    # 工具开始/结束的 step 事件由 TraceToolMiddleware 发。
-                    for tc in tool_calls:
-                        name = tc.get("name")
-                        tool_names_by_id[tc.get("id")] = name or "tool"
-                elif isinstance(m, ToolMessage):
-                    if fact_ledger is not None:
-                        fact_ledger.append({
-                            "tool": tool_names_by_id.get(
-                                getattr(m, "tool_call_id", None), "tool"),
-                            "content": str(m.content or ""),
-                        })
-                elif isinstance(m, AIMessage) and _text_content(m).strip():
+                # 工具开始/结束的 step 事件由 TraceToolMiddleware 发；
+                # 事实台账由 GroundingMiddleware 从 state 现取，这里只管回复进度。
+                if isinstance(m, AIMessage) and _text_content(m).strip():
                     on_event({"type": "step", "kind": "reply",
                               "agent": TRACE_MAIN_AGENT,
                               "detail": f"生成回复（{len(_text_content(m))} 字符）"})
