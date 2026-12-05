@@ -5174,6 +5174,22 @@ Markdown 标题解析与切片（带章节路径 / 父子标题 / 进度上报�
 `app.entrypoints.import_http`），`npm run dev:joint` 起动 rag-import 会失败；需 ItsMyGo
 侧同步路径。
 
+### 3.136 移除智能推广的 promotion-push 处理（2026-12-05）
+
+**背景**：ItsMyGo 于 2026-12-05 整体删除智能推广（登录触发、评分推荐、价格历史与
+`promotion-push` 投放），本仓库作为接收端的 `promotion-push` 内部事件处理随之失效。
+
+**改动**：
+- `app/agent/runtime/main_agent.py`：删除 `_parse_promotion_payload` 与
+  `_run_internal_event` 的 `promotion-push` 分支，移除不再使用的 `ProductCard` import；
+- `tests/regression/test_main_agent_checks.py`：删除 `_check_promotion_event_payload`
+  及 `_check_turn_result_branches` 里的 promotion 两例（未知事件用例保留）；
+- 导购与用户画像链路不变：`get_user_profile` 仍走 `GET /internal/agent/profile`。
+
+**验证**：`uv run --frozen pytest -q` **190 passed / 0 failed**（原 191，移除 1 条推广 payload
+回归）；`py_compile` 通过；全仓库 `promotion-push` / `promotionEnabled` 无残留
+（`output/` 历史 e2e 脚本与 json 保留作证据，不再可用）。
+
 ## 4. 已知陷阱（踩过的坑，务必注意）
 
 

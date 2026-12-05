@@ -56,7 +56,6 @@ from app.agent.subagents.policy_agent.api.tools import search_platform_policy
 from app.agent.tools.report_tools import get_consumption_report
 from app.agent.tools.tone_faq import search_tone_faq
 from app.agent.subagents.product_guide.agent import PRODUCT_GUIDE_SUBAGENT
-from app.agent.subagents.product_guide.domain.models import ProductCard
 from app.agent.subagents.product_guide.infrastructure.card_sink import (
     reset_product_cards,
     set_product_cards,
@@ -516,48 +515,6 @@ def _safe_save(session_id: str, role: str, text: str, images: list = None,
         logger.warning(f"[{NODE_NAME}] 会话历史写入失败（不影响本轮）：{e}")
 
 
-def _parse_promotion_payload(payload: str) -> dict:
-    """解析 Java 发来的智能推广内部事件 payload（纯函数，便于回归）。
-
-    :return: {"text": 推广文案, "cards": [商品卡片 dict, ...]}；非法时 {"error": 原因}
-    """
-    try:
-        data = json.loads(payload or "{}")
-    except Exception:
-        return {"error": "推广事件 payload 不是合法 JSON"}
-    if not isinstance(data, dict):
-        return {"error": "推广事件 payload 格式不对"}
-    text = str(data.get("text") or "").strip()
-    if not text:
-        return {"error": "推广事件缺少文案"}
-    raw_products = data.get("products")
-    if raw_products is None:
-        # 兼容旧版单商品 payload
-        single = data.get("product")
-        raw_products = [single] if isinstance(single, dict) else []
-    if not isinstance(raw_products, list) or not raw_products:
-        return {"error": "推广事件缺少商品"}
-    cards = []
-    for product in raw_products:
-        if not isinstance(product, dict) or not str(product.get("productId") or "").strip():
-            return {"error": "推广事件商品数据不完整"}
-        # 用 ProductCard 构造：字段集固定在 dataclass 里，以后加字段这里漏写会当场 TypeError，
-        # 而不是像手拼 dict 那样静默少一个键
-        cards.append(ProductCard(
-            productId=str(product.get("productId") or ""),
-            name=str(product.get("name") or ""),
-            image=str(product.get("image") or ""),
-            price=str(product.get("price") or ""),
-            stock=str(product.get("stock") or ""),
-            sales=str(product.get("sales") or ""),
-            rating=str(product.get("rating") or ""),
-            merchantName=str(product.get("merchantName") or ""),
-            specText=str(product.get("specText") or ""),
-            categoryName=str(product.get("categoryName") or ""),
-        ).to_dict())
-    return {"text": text, "cards": cards}
-
-
 def _run_internal_event(session_id: str, event: str, payload: str,
                         user_id: str, tenant_id: str, run_id: str, emit) -> dict:
     """Java 发来的内部事件：不进模型、不存用户消息，只执行对应的动作图。
@@ -569,21 +526,6 @@ def _run_internal_event(session_id: str, event: str, payload: str,
 
     调用方（run_main_agent）已把 tool ticket 放进 ContextVar，工具回调会带回 Java。
     """
-    # 智能推广：不跑模型，直接把一条 assistant 消息（带商品卡）写进客服会话历史，
-    # 前端 AgentChatPanel 打开历史即可看到；**不进顾客—店铺聊天**
-    if event == "promotion-push":
-        parsed = _parse_promotion_payload(payload)
-        if parsed.get("error"):
-            emit({"type": "error", "detail": f"智能推广写入失败：{parsed['error']}"})
-            return build_turn_result(outcome="error", run_id=run_id, error=parsed["error"])
-        text, cards = parsed["text"], parsed["cards"]
-        _safe_save(session_id, "assistant", text, products=cards,
-                   user_id=user_id, tenant_id=tenant_id)
-        emit({"type": "final", "text": text, "products": cards})
-        logger.info(f"[{NODE_NAME}] 智能推广已写入客服会话：{len(cards)} 件商品")
-        return build_turn_result(
-            outcome="internal_event", run_id=run_id, reply=text, products=cards)
-
     runners = {
         "urge-shipment-confirmed": (run_urge_shipment, "催发货"),
         "urge-refund-confirmed": (run_urge_refund, "催退款"),

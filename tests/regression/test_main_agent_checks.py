@@ -77,47 +77,6 @@ def _check_fact_ledger() -> list:
             problems.append(f"子 agent 返回内容丢失：{first.get('content')!r}")
     return problems
 
-def _check_promotion_event_payload() -> list:
-    """回归：智能推广内部事件的 payload 解析（文案/商品卡字段），非法数据要拒绝。"""
-    problems: list = []
-    payload = json.dumps({
-        "text": "给你挑了 3 件最近值得看的商品：",
-        "products": [
-            {"productId": "1741", "name": "H3C ER2100", "image": "http://x/1.jpg",
-             "price": "899.00", "stock": "5", "sales": "100", "rating": "4.8"},
-            {"productId": "1722", "name": "P3030", "image": "http://x/2.jpg",
-             "price": "699.00", "stock": "9", "sales": "200", "rating": "4.9"},
-            {"productId": "1765", "name": "RS-12", "image": "http://x/3.jpg",
-             "price": "159.00", "stock": "37", "sales": "413", "rating": "4.7"},
-        ],
-    }, ensure_ascii=False)
-    parsed = _parse_promotion_payload(payload)
-    if parsed.get("error"):
-        problems.append(f"合法推广 payload 被拒：{parsed['error']}")
-    else:
-        if "降价" not in parsed["text"] and "挑了 3 件" not in parsed["text"]:
-            problems.append(f"推广文案丢失：{parsed['text']!r}")
-        cards = parsed["cards"]
-        if len(cards) != 3:
-            problems.append(f"多商品卡片数量不对：{len(cards)}")
-        if cards[0].get("productId") != "1741" or cards[2].get("productId") != "1765":
-            problems.append(f"商品卡映射/顺序不对：{[c.get('productId') for c in cards]}")
-        for key in ("image", "price", "stock", "sales", "rating"):
-            if key not in cards[0]:
-                problems.append(f"商品卡缺少字段：{key}")
-    # 旧版单商品 payload 仍兼容
-    legacy = _parse_promotion_payload(json.dumps(
-        {"text": "看看这个", "product": {"productId": "1741", "name": "X"}},
-        ensure_ascii=False))
-    if legacy.get("error") or len(legacy.get("cards") or []) != 1:
-        problems.append(f"单商品旧 payload 不兼容：{legacy}")
-
-    for bad in ("{", json.dumps({"text": "只有文案"}),
-                json.dumps({"products": [{"name": "没有 id"}]})):
-        if not _parse_promotion_payload(bad).get("error"):
-            problems.append(f"非法 payload 未被拒绝：{bad!r}")
-    return problems
-
 def _check_report_tool_on_main_agent() -> list:
     """回归：消费报告是主 agent 直接工具，不再挂在 order-service 子 agent 上。"""
     problems: list = []
@@ -1074,18 +1033,10 @@ def _check_turn_result_branches() -> list:
     events: list = []
     ctx = _TurnContext(session_id="selftest_turn_result", message="自测问题",
                        run_id="rt_guard", emit=events.append)
-    promo = json.dumps({"text": "推广文案",
-                        "products": [{"productId": "p1", "name": "商品"}]})
     try:
         cases = {
             "guard": _run_guard_branch(ctx, "伪造 role"),
             "safety": _run_safety_branch(ctx, "政策敏感主题"),
-            "promotion_error": _run_internal_event(
-                ctx.session_id, "promotion-push", "not-json",
-                None, None, "rt_promo", ctx.emit),
-            "promotion_ok": _run_internal_event(
-                ctx.session_id, "promotion-push", promo,
-                None, None, "rt_promo_ok", ctx.emit),
             "unknown_event": _run_internal_event(
                 ctx.session_id, "no-such-event", "{}",
                 None, None, "rt_unknown", ctx.emit),
@@ -1115,7 +1066,6 @@ def _check_turn_result_branches() -> list:
             setattr(_ma, name, fn)
 
     expect_outcome = {"guard": "blocked", "safety": "rejected",
-                      "promotion_error": "error", "promotion_ok": "internal_event",
                       "unknown_event": "error", "form": "answered"}
     for name, got in cases.items():
         if set(got) != set(TURN_RESULT_FIELDS):
@@ -1130,10 +1080,6 @@ def _check_turn_result_branches() -> list:
         problems.append("护栏分支的回复不是固定拒答")
     if cases["safety"].get("reply") != SENSITIVE_REFUSAL_ANSWER:
         problems.append("敏感主题分支的回复不是固定拒答")
-    if not cases["promotion_error"].get("error"):
-        problems.append("推广 payload 非法时没带错误说明")
-    if cases["promotion_ok"].get("reply") != "推广文案":
-        problems.append("推广成功时没把文案带进返回值")
     if not cases["unknown_event"].get("error"):
         problems.append("未知内部事件没带错误说明")
     if set(finalize) != set(TURN_RESULT_FIELDS):
@@ -1230,7 +1176,6 @@ def _check_no_match_promotion() -> list:
 PURE_CHECKS = [
     ("_check_history_product_context", _check_history_product_context),
     ("_check_fact_ledger", _check_fact_ledger),
-    ("_check_promotion_event_payload", _check_promotion_event_payload),
     ("_check_report_tool_on_main_agent", _check_report_tool_on_main_agent),
     ("_check_policy_tool_wired", _check_policy_tool_wired),
     ("_check_prompt_assets_externalized", _check_prompt_assets_externalized),
