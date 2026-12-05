@@ -693,11 +693,17 @@ def _check_history_trace() -> list:
 
     class _FakeAgent:
         def stream(self, input_, stream_mode=None, subgraphs=None, **kwargs):
+            # 工具开始/结束的 step 由 TraceToolMiddleware 写 custom stream（D48 Phase 3），
+            # 这里按同样形状打桩；updates 只负责回复进度与最终消息。
+            yield ((), "custom", {"type": "step", "kind": "tool",
+                                  "agent": "买小购", "detail": "检索产品资料"})
             yield ((), "updates", {"model": {"messages": [AIMessage(
                 content="", tool_calls=[{"name": "search_product_kb", "args": {
                     "query": "查烫金机"}, "id": "t1"}])]}})
             yield ((), "updates", {"tools": {"messages": [
                 ToolMessage(content="检索结果", tool_call_id="t1")]}})
+            yield ((), "custom", {"type": "step", "kind": "result",
+                                  "agent": "买小购", "detail": "已完成"})
             yield ((), "updates", {"model": {"messages": [AIMessage(content="最终回复")]}})
             yield ((), "values", {"messages": [HumanMessage(content="问题"),
                                                 AIMessage(content="最终回复")]})

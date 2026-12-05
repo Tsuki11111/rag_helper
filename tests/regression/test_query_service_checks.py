@@ -34,8 +34,10 @@ def _check_delete_session_checkpoints() -> list:
             self.deleted.append(thread_id)
 
     fake = _FakeSaver()
-    real_get_checkpointer = globals()["get_checkpointer"]
-    globals()["get_checkpointer"] = lambda: (fake, KIND_MONGO)
+    # 补丁必须打在**定义处**（query_service 模块）：函数查的是自己模块的 globals；
+    # 改本测试模块的 globals 只改到 globals().update 复制来的同名变量，函数看不到。
+    real_get_checkpointer = _mod.get_checkpointer
+    _mod.get_checkpointer = lambda: (fake, KIND_MONGO)
     try:
         col.insert_many([
             {"session_id": sid, "trace_id": "selftest_ckpt_1", "outcome": "answered", "ts": time.time()},
@@ -68,7 +70,7 @@ def _check_delete_session_checkpoints() -> list:
     except Exception as e:
         problems.append(f"清检查点路径抛异常：{type(e).__name__}: {e}")
     finally:
-        globals()["get_checkpointer"] = real_get_checkpointer
+        _mod.get_checkpointer = real_get_checkpointer
         col.delete_many({"session_id": {"$in": [sid, "别的会话"]}})
     return problems
 

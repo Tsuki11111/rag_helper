@@ -37,16 +37,21 @@ def _check_retry_policy() -> list:
     **不该重试的一次都不试**（这条最要紧：对着内容审核拒绝重试只会白烧配额）、
     **429 认 `Retry-After`**。
 
-    做法是把 `time.sleep` 换掉、把退避时间记下来 —— 既不用真等，也能断言"等了多久"。
+    做法是把 retry 模块里的 `time.sleep` 换掉、把退避时间记下来 —— 既不用真等，
+    也能断言"等了多久"。
 
     :return: 问题描述列表，空表示通过
     """
+    import types
+
     import app.core.retry as retry_module
 
     problems = []
     delays = []
-    real_sleep = retry_module.time.sleep
-    retry_module.time.sleep = lambda s: delays.append(s)
+    real_time = retry_module.time
+    # 只替换 retry 模块里的 time 引用，不动全局 time.sleep：MongoDBSaver 的 TTL 后台
+    # 线程也会调 time.sleep，全局打补丁会被它灌满（2026-12-05 实测 116 万条）。
+    retry_module.time = types.SimpleNamespace(sleep=lambda s: delays.append(s))
     try:
         # ① 第一次超时、第二次成功
         calls = {"n": 0}
@@ -142,7 +147,7 @@ def _check_retry_policy() -> list:
         if not delays or not (base - 1e-9 <= delays[0] <= base * 1.3 + 1e-9):
             problems.append(f"退避不在 [{base}, {base * 1.3}] 内：{delays!r}")
     finally:
-        retry_module.time.sleep = real_sleep
+        retry_module.time = real_time
     return problems
 
 

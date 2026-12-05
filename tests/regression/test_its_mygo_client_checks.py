@@ -13,10 +13,15 @@ def _check_tool_failure_policy() -> list:
     """失败分类与重试策略：只读有限重试、写操作不重试、业务错误不重试、401 不重试。"""
     from app.core.tool_context import reset_tool_context, set_tool_context
 
+    import types
+
     problems = []
-    real_post, real_get, real_sleep = httpx.post, httpx.get, time.sleep
+    real_post, real_get = httpx.post, httpx.get
+    real_time = _mod.time
     sleeps: list = []
-    time.sleep = lambda s: sleeps.append(s)      # 重试退避不真等，但记下序列
+    # 只替换客户端模块里的 time 引用，不动全局 time.sleep：MongoDBSaver 的 TTL 后台
+    # 线程也会睡，全局打补丁会被它灌满（2026-12-05 实测）。
+    _mod.time = types.SimpleNamespace(sleep=lambda s: sleeps.append(s))
 
     class _Resp:
         def __init__(self, status=200, body=None):
@@ -145,7 +150,7 @@ def _check_tool_failure_policy() -> list:
             problems.append(f"body code 503 提示不清晰：{err!r}")
     finally:
         httpx.post, httpx.get = real_post, real_get
-        time.sleep = real_sleep
+        _mod.time = real_time
         reset_tool_context(token)
     return problems
 
