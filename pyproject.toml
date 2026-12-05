@@ -55,6 +55,7 @@ ignore = ["E501"]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
 markers = [
+    "regression: 历史事故回归用例（原 app/core/regression.py 的 _check_*）",
     "integration: 需要真实 Mongo / Redis / Milvus，缺服务时自动 SKIP",
 ]
 

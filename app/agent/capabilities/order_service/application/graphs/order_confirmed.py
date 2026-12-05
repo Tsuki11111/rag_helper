@@ -8,14 +8,12 @@ Java 在用户确认订单草稿、真正创建订单后，通过 gRPC 内部事
 """
 from app.clients.mongo_history_clients import save_chat_message
 
-
 def _format_order(order: dict, index: int) -> str:
     order_no = str(order.get("orderNo") or "").strip()
     amount = order.get("totalAmount")
     title = f"订单 {order_no}" if order_no else f"第 {index} 笔订单"
     amount_text = f"¥{amount}" if amount not in (None, "") else "金额以订单页为准"
     return f"- {title}：应付 {amount_text}"
-
 
 def run_order_confirmed(session_id: str, user_id: str, tenant_id: str,
                         orders: list | None = None) -> str:
@@ -43,45 +41,3 @@ def run_order_confirmed(session_id: str, user_id: str, tenant_id: str,
         tenant_id=tenant_id or None,
     )
     return reply
-
-
-# ── 离线自测（registry 见 app/core/regression.py）──
-
-def _check_order_confirmed_reply() -> list:
-    """下单成功回复：列出订单号/金额/状态，并且只写一条 assistant 历史。"""
-    import app.agent.capabilities.order_service.application.graphs.order_confirmed as module
-
-    problems = []
-    saved = []
-    original_save = module.save_chat_message
-    module.save_chat_message = lambda *args, **kwargs: saved.append((args, kwargs))
-    try:
-        reply = run_order_confirmed(
-            "sid-order", "42", "tenant-a",
-            [
-                {"orderNo": "NO20261025001", "totalAmount": "199.00",
-                 "statusLabel": "待支付"},
-                {"orderNo": "NO20261025002", "totalAmount": "88.00",
-                 "statusLabel": "待支付"},
-            ],
-        )
-        for expected in ("下单成功", "NO20261025001", "NO20261025002",
-                         "199.00", "88.00"):
-            if expected not in reply:
-                problems.append(f"成功回复缺少「{expected}」：{reply!r}")
-        if "待支付" in reply:
-            problems.append(f"历史消息不应写死易变状态：{reply!r}")
-        if len(saved) != 1:
-            problems.append(f"成功回复应只写 1 条历史，实际 {len(saved)} 条")
-        elif saved[0][0][1] != "assistant":
-            problems.append(f"回复写入角色不是 assistant：{saved[0][0][1]!r}")
-
-        saved.clear()
-        reply = run_order_confirmed("sid-order", "42", "tenant-a", [])
-        if "下单成功" not in reply or "我的订单" not in reply:
-            problems.append(f"空订单兜底回复不完整：{reply!r}")
-        if len(saved) != 1:
-            problems.append(f"空订单也应只写 1 条历史，实际 {len(saved)} 条")
-    finally:
-        module.save_chat_message = original_save
-    return problems

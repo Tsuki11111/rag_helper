@@ -90,22 +90,3 @@ class PolicyRepository:
             if score >= MIN_SCORE:
                 kept.append(hit)
         return kept[:max(1, min(int(limit or DEFAULT_TOP_K), MAX_TOP_K))]
-
-
-def _check_policy_retrieval() -> list:
-    """回归（依赖 Milvus）：政策库已导入且能检索到退款条款。"""
-    problems: list = []
-    try:
-        client = get_milvus_client()
-        if client is None or not client.has_collection(COLLECTION_NAME):
-            return problems
-        rows = client.query(collection_name=COLLECTION_NAME,
-                            filter='section_id != ""', output_fields=["count(*)"])
-        if not rows or not rows[0].get("count(*)"):
-            return problems
-    except Exception:
-        return problems
-    text = PolicyRepository().search("退款多久能到账", 3)
-    if not any("退款" in ((hit.get("entity") or {}).get("content") or "") for hit in text):
-        problems.append(f"政策库没检索到退款条款：{text[:120]}")
-    return problems

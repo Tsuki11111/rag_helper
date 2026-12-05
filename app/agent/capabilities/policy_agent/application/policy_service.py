@@ -47,27 +47,3 @@ def _format_hits(hits: list[dict], limit: int) -> str:
         if content:
             lines.append(f"   原文：{content}")
     return "\n".join(lines)
-
-
-def _check_policy_format() -> list:
-    """回归：政策检索结果排版 / 低分过滤 / 降级提示（纯逻辑）。"""
-    problems: list = []
-    hits = [
-        {"distance": 0.82, "entity": {"policy_title": "退换货与售后政策",
-                                      "heading": "三、申请退款", "version": "1.0",
-                                      "content": "待发货订单可申请退款。"}},
-    ]
-    text = _format_hits(hits, 3)
-    for marker in ("平台政策参考", "《退换货与售后政策》", "三、申请退款", "原文："):
-        if marker not in text:
-            problems.append(f"政策排版缺少：{marker}")
-
-    class _Repo:
-        def search(self, query, limit):
-            raise RuntimeError("down")
-
-    if "暂时不可用" not in PolicyService(_Repo()).search("退款"):
-        problems.append("政策库故障时没有可读降级")
-    if not PolicyService(_Repo()).search("   ").startswith("（没收到"):
-        problems.append("空 query 应返回可读提示")
-    return problems

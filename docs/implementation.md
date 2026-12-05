@@ -1265,10 +1265,9 @@ refund_reason（选项由 Java 售后字典补全 → 提交生成带原因草�
   订单客户端异常返回 `internal` 并记录堆栈，不再把编程错误伪装成「平台暂时不可用」。
 - **服务拆分**：`/eval/*` 移到 `app/agent/api/eval_service.py`（`APIRouter(prefix="/eval")`），
   `query_service` 只负责登录、问答、SSE、历史与健康检查。
-- **测试宿主**：`tests/` 已接入 pytest；`tests/regression/` 承接迁移的回归用例，
+- **测试宿主**：`tests/` 统一承接 pytest；`tests/regression/` 承接历史事故用例，
   `tests/unit/` 放纯逻辑，`tests/integration/` 连真实 Mongo/Redis/Milvus。
-  CI 同时跑 `pytest -q` 与 `python -m app.core.regression`；历史 `_check_*` 仍有一部分
-  留在生产模块，剩余随触达迁移。
+  `app/` 不再含 `_check_*` 或非入口 `__main__`；CI 只跑 `pytest -q`。
 
 **验证**：回归 **88 通过 / 0 失败**；HTTP 路由与 OpenAPI 保持 `/eval/*` 全部可用。
 
@@ -1874,10 +1873,10 @@ cp .env.example .env
 
 - push master / PR / 手动；
 - `ubuntu-latest` + Python 3.12；
-- `pip install uv` → `uv sync --frozen` → `uv run --frozen python -m app.core.regression`；
+- `pip install uv` → `uv sync --frozen` → `uv run --frozen pytest -q`；
 - **不起容器、不配密钥**：依赖用例自动 SKIP，纯逻辑照跑；
 - 目标是「干净机器装得上、import 得了、逻辑自洽」；
-- 当前预期：**30 通过 / 20 跳过 / 0 失败**。
+- 当前本地基线：**230 passed / 30 skipped**（干净 CI 无服务时 skipped 更多）。
 
 首个 CI 暴露过三处隐藏 `.env` 依赖（HANDOFF §3.50）：
 
@@ -1892,22 +1891,20 @@ cp .env.example .env
 
 ### 10.1 测试网
 
-**两条入口**：
+**一条入口：pytest**：`tests/` 下的单元/回归/集成用例；`uv run pytest -q` 或
+`.venv/Scripts/python.exe -m pytest -q`。`integration` 标记的用例在 Mongo/Redis/Milvus
+不可用时自动 SKIP；`regression` 标记对应原 `_check_*` 历史事故用例。
 
-1. **pytest**：`tests/` 下的单元/回归/集成用例；`uv run pytest -q` 或
-   `.venv/Scripts/python.exe -m pytest -q`。`integration` 标记的用例在 Mongo/Redis/Milvus
-   不可用时自动 SKIP。
-2. **regression**：`python -m app.core.regression` 继续承接历史 `_check_*` 与项目级接线检查，
-   CASES 显式列出，不自动发现。CI 两步都跑。
-
-**当前规模**（2026-11-22，批次 5 后）：pytest **125 条**；regression **49 条**（真实依赖在线时
-0 跳过 / 0 失败）。纯逻辑用例不依赖外部服务；集成用例覆盖真实 Mongo 会话归属、
-Redis 任务状态和 Milvus 临时集合的 upsert/delete。
+**当前规模**（2026-12-05，D46 迁移后）：pytest **230 passed / 30 skipped**；
+其中 `pytest -m regression` **44 passed / 8 skipped**。纯逻辑用例不依赖外部服务；
+集成用例覆盖真实 Mongo 会话归属、Redis 任务状态和 Milvus 临时集合的 upsert/delete。
 
 **迁移原则**：
 
-- 新增用例优先写 `tests/unit/` 或 `tests/regression/`；不要再往生产模块加 `_check_*`。
-- 已迁到 pytest 的检查从 `app/core/regression.py` 的 CASES 中删除，避免同一逻辑跑两遍。
+- 所有测试写在 `tests/`；**不要往生产模块加 `_check_*` 或 `__main__` 自测块**
+  （`tests/unit/test_no_embedded_tests.py` 会拦）。
+- 历史事故用例保留在 `tests/regression/`，索引见 `tests/regression/README.md`。
+- 手工联调/演示脚本放 `scripts/dev/`，不参与 CI。
 - 依赖真实服务的用例放 `tests/integration/`，用 `pytest.mark.integration`，缺服务时 SKIP。
 
 **SKIP 而不是 FAIL**：Mongo / Milvus / Redis 不可用时对应用例标 `SKIP`，
@@ -2322,7 +2319,7 @@ Ragas/DeepEval 属于「离线指标库」，当前 gold 集与断言还没到�
 | 公共小工具 | [llm_json.py](../app/core/llm_json.py) / [text_utils.py](../app/core/text_utils.py) / [bm25.py](../app/core/bm25.py) / [unavailable_window.py](../app/core/unavailable_window.py) / [dependency_probe.py](../app/core/dependency_probe.py) |
 | 会话 / 运行记录 | [mongo_history_clients.py](../app/clients/mongo_history_clients.py) / [mongo_run_clients.py](../app/clients/mongo_run_clients.py) |
 | 检查点 / 任务状态 | [mongo_checkpoint_clients.py](../app/clients/mongo_checkpoint_clients.py) / [task_utils.py](../app/utils/task_utils.py) |
-| 回归 / 评估 | [regression.py](../app/core/regression.py) / [tests/](../tests/) / [app/eval/cases.py](../app/eval/cases.py) / [app/eval/judge.py](../app/eval/judge.py) / [app/eval/runner.py](../app/eval/runner.py) / [app/eval/case_store.py](../app/eval/case_store.py) / [eval/cases.yaml](../eval/cases.yaml) |
+| 回归 / 评估 | [tests/](../tests/) / [tests/regression/README.md](../tests/regression/README.md) / [app/eval/cases.py](../app/eval/cases.py) / [app/eval/judge.py](../app/eval/judge.py) / [app/eval/runner.py](../app/eval/runner.py) / [app/eval/case_store.py](../app/eval/case_store.py) / [eval/cases.yaml](../eval/cases.yaml) |
 | 配置 | [app/conf/](../app/conf/) / [.env.example](../.env.example) |
 | 部署 | [docker-compose.yml](../docker-compose.yml) / [docker-compose.itsmygo.yml](../docker-compose.itsmygo.yml) / [Dockerfile](../Dockerfile)；本地基础设施用 ItsMyGo `dev-infra/` |
 
@@ -2355,11 +2352,11 @@ Ragas/DeepEval 属于「离线指标库」，当前 gold 集与断言还没到�
 # pytest（单元 + 回归 + 集成；Mongo/Redis/Milvus 没起时集成用例自动 SKIP）
 .venv/Scripts/python.exe -m pytest -q
 
-# 全量回归（依赖没起时自动 SKIP）
-.venv/Scripts/python.exe -m app.core.regression
+# 只跑历史事故回归
+.venv/Scripts/python.exe -m pytest -m regression -q
 
-# 只看回归日志
-.venv/Scripts/python.exe -m app.core.regression --verbose
+# 跳过真实依赖
+.venv/Scripts/python.exe -m pytest -m "not integration" -q
 
 # 评测用例集校验 / 标注
 .venv/Scripts/python.exe -m app.eval.cases check

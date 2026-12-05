@@ -31,12 +31,3 @@ def calc_file_hash(file_path: str) -> str:
     file_hash = sha256.hexdigest()
     logger.info(f"[{function_name}] 文件哈希计算完成：{os.path.basename(file_path)} -> {file_hash[:16]}...")
     return file_hash
-
-
-if __name__ == '__main__':
-    """本地测试：对指定文件计算哈希"""
-    import sys as _sys
-    if len(_sys.argv) > 1:
-        logger.info(calc_file_hash(_sys.argv[1]))
-    else:
-        logger.info("用法：python -m app.utils.file_hash_utils <文件路径>")

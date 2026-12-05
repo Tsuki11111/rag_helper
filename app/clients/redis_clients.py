@@ -17,7 +17,8 @@ Redis 连接（任务状态的共享存储）
 那就退化成「各 worker 各记各的」—— 比整条链路挂掉好。
 
 用法：
-    .venv/Scripts/python.exe -m app.clients.redis_clients     # 自测连接与熔断
+    业务侧统一用 `get_redis()`；连接与熔断用例见
+    `tests/regression/test_clients_redis_clients_checks.py`。
 """
 import os
 from typing import Any, Optional
@@ -134,7 +135,7 @@ def note_store_failure(exc: Any) -> None:
 
 def is_available() -> bool:
     """
-    Redis 当前是否可用（供探活与自测使用，不做熔断判定）
+    Redis 当前是否可用（供探活使用，不做熔断判定）
 
     带超时的 `ping()`，连不上返回 False 而不抛 —— 调用方（回归套件的探活）需要的是
     一个布尔值，不是异常。
@@ -150,55 +151,3 @@ def is_available() -> bool:
 def clear_active_lua() -> str:
     """暴露给 task_utils 的 CAS 脚本（集中在这里，免得散落在业务模块里）"""
     return _CLEAR_ACTIVE_LUA
-
-
-def _reset_cooldown() -> None:
-    """测试用：清掉熔断状态，让下一次调用重新尝试连接"""
-    _cooldown.reset()
-
-
-# ---------------------------
-# 自测
-# ---------------------------
-def _check_connection() -> list:
-    """Redis 在时能拿到客户端；连不上时 `is_available` 返回 False 且不抛"""
-    problems = []
-    try:
-        if is_available():
-            client = get_redis()
-            client.set("selftest:redis_clients", "1", ex=30)
-            if client.get("selftest:redis_clients") != "1":
-                problems.append("写入后读回不是 '1'")
-            client.delete("selftest:redis_clients")
-        else:
-            # 可用性探测本身不该抛 —— 这是它存在的意义
-            if _cooldown.is_open():
-                pass        # 处于熔断期也算正常，不判问题
-    except Exception as e:
-        problems.append(f"连接自测失败：{type(e).__name__}: {e}")
-    return problems
-
-
-def _check_unavailable_is_fast() -> list:
-    """
-    连不上时必须**快速失败**，不能把调用方拖满超时。
-
-    在独立进程里验（见 regression 里那条用例的说明）—— 这里只做静态检查：
-    超时常量必须显式设过小值。
-    """
-    problems = []
-    if not (0 < SOCKET_TIMEOUT_SEC <= 5):
-        problems.append(f"SOCKET_TIMEOUT_SEC 应为小值，当前 {SOCKET_TIMEOUT_SEC}")
-    if not (0 < CONNECT_FAILURE_COOLDOWN_SEC <= 300):
-        problems.append(f"CONNECT_FAILURE_COOLDOWN_SEC 不合理，当前 {CONNECT_FAILURE_COOLDOWN_SEC}")
-    if "GET" not in clear_active_lua():
-        problems.append("CAS 脚本内容不对（拿不到预期脚本）")
-    return problems
-
-
-if __name__ == "__main__":
-    for name, fn in (("连接与读写", _check_connection), ("快失败常量与脚本", _check_unavailable_is_fast)):
-        errs = fn()
-        print(f"[{'FAIL' if errs else 'PASS'}] {name}")
-        for e in errs:
-            print(f"    - {e}")

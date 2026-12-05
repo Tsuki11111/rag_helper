@@ -1,4 +1,3 @@
-import os
 import sys
 import time
 from pathlib import Path
@@ -8,7 +7,7 @@ import requests
 from app.conf.budget_config import budget_config
 from app.conf.mineru_config import mineru_config
 from app.core.logger import logger, PROJECT_ROOT
-from app.importing.state import ImportGraphState, create_default_state
+from app.importing.state import ImportGraphState
 from app.utils.task_utils import add_running_task, add_done_task
 
 # 节点名，与 main_graph.py 中 add_node 注册的名称保持一致，用于日志前缀
@@ -222,24 +221,3 @@ def node_pdf_to_md(state: ImportGraphState) -> ImportGraphState:
         logger.info(f"[{function_name}] 节点执行结束,现在状态为: {state['task_id']}")
         add_done_task(state["task_id"], function_name)
     return state
-if __name__ == "__main__":
-
-    # 单元测试：验证PDF转MD全流程
-    logger.info(f"[{NODE_NAME}] [__main__] ===== 开始node_pdf_to_md节点单元测试 =====")
-
-    from app.utils.path_util import PROJECT_ROOT
-    logger.info(f"[{NODE_NAME}] [__main__] 测试获取根地址：{PROJECT_ROOT}")
-
-    test_pdf_name = os.path.join("doc", "hak180使用说明书.pdf")
-    test_pdf_path = os.path.join(PROJECT_ROOT, test_pdf_name)
-
-    # 构造测试状态
-    test_state = create_default_state(
-        task_id="test_pdf2md_task_001",
-        pdf_path=test_pdf_path,
-        local_dir=os.path.join(PROJECT_ROOT, "output")
-    )
-
-    node_pdf_to_md(test_state)
-
-    logger.info(f"[{NODE_NAME}] [__main__] ===== 结束node_pdf_to_md节点单元测试 =====")

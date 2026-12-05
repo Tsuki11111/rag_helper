@@ -259,21 +259,3 @@ def upsert_item_name(client, collection_name, item_name, file_title, dense_vecto
     client.flush(collection_name)
     logger.info(f"产品名称[{item_name}]已写入集合[{collection_name}]")
     return True
-
-
-def _check_hybrid_search_fallback() -> list:
-    """回归：sparse 为空或 Milvus 报错时必须返回 None，让调用方回退 dense。"""
-    problems = []
-    if hybrid_search(None, "kb_chunks", [0.1], {1: 0.5}) is not None:
-        problems.append("客户端不可用时应返回 None")
-
-    if hybrid_search(object(), "kb_chunks", [0.1], {}) is not None:
-        problems.append("sparse 为空时应返回 None，不能发起请求")
-
-    class _Boom:
-        def hybrid_search(self, **_kwargs):
-            raise RuntimeError("hybrid down")
-
-    if hybrid_search(_Boom(), "kb_chunks", [0.1], {1: 0.5}) is not None:
-        problems.append("hybrid_search 异常时应返回 None，不能把检索链路拖死")
-    return problems

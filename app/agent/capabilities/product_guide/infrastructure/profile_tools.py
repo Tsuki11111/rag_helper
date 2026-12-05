@@ -8,7 +8,6 @@
 """
 from app.clients.its_mygo_client import call
 
-
 def _names(items, limit: int = 3) -> str:
     names = []
     for item in items or []:
@@ -18,7 +17,6 @@ def _names(items, limit: int = 3) -> str:
             break
     return "、".join(names)
 
-
 def _price_band(band) -> str:
     if not isinstance(band, dict):
         return ""
@@ -26,7 +24,6 @@ def _price_band(band) -> str:
     if low is None or high is None:
         return ""
     return f"¥{low}~¥{high}"
-
 
 def get_user_profile() -> str:
     """查询当前登录用户的消费/浏览画像，用于导购推荐。
@@ -65,48 +62,3 @@ def get_user_profile() -> str:
         lines.append(f"历史评价均分：{data['avgRating']}。")
     lines.append("推荐时优先匹配以上品类/品牌/价格带；对用户不要直接复述累计消费金额或订单明细。")
     return "\n".join(lines)
-
-
-# ── 离线自测（registry 见 app/core/regression.py）──
-
-def _check_user_profile_tool() -> list:
-    """回归：路径/只读、正常摘要、冷启动与错误降级。"""
-    problems: list = []
-    real_call = call
-    captured: dict = {}
-
-    def _fake(path, method="POST", read_only=False, params=None, **kwargs):
-        captured.update(path=path, method=method, read_only=read_only)
-        return {
-            "coldStart": False, "orderCount": 3,
-            "topCategories": [{"categoryId": 1, "name": "办公设备", "count": 2}],
-            "topBrands": [{"name": "H3C", "count": 2}],
-            "priceBand": {"min": "40.00", "avg": "50.00", "max": "60.00"},
-            "recentViews": [{"categoryId": 2, "name": "打印耗材", "count": 1}],
-            "favoriteCategories": [{"categoryId": 3, "name": "数码配件", "count": 1}],
-            "avgRating": 4.8,
-        }, ""
-
-    globals()["call"] = _fake
-    try:
-        text = get_user_profile()
-        if captured.get("path") != "/internal/agent/profile":
-            problems.append(f"接口路径不对：{captured}")
-        if captured.get("method") != "GET" or not captured.get("read_only"):
-            problems.append(f"应走只读 GET：{captured}")
-        for expected in ("3 笔已支付订单", "办公设备", "H3C", "¥40.00~¥60.00", "4.8"):
-            if expected not in text:
-                problems.append(f"画像摘要缺少 {expected!r}：{text!r}")
-
-        globals()["call"] = lambda *a, **k: ({"coldStart": True}, "")
-        cold = get_user_profile()
-        if "冷启动" not in cold:
-            problems.append(f"冷启动提示不对：{cold!r}")
-
-        globals()["call"] = lambda *a, **k: (None, "平台服务暂时不可用，请稍后再试。")
-        err = get_user_profile()
-        if "暂时不可用" not in err:
-            problems.append(f"错误未转述：{err!r}")
-    finally:
-        globals()["call"] = real_call
-    return problems

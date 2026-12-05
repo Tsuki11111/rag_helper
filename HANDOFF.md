@@ -75,6 +75,9 @@
 - **目录按单 Agent 能力域重构（2026-12-05）**：`app/agent/subagents/` →
   `app/agent/capabilities/`，检索图访问器 `get_subagent_app()` → `get_retrieval_app()`；
   纯改路径与命名，行为不变（§3.143）。
+- **测试代码与生产代码分离（2026-12-05）**：`app/` 不再有 `_check_*` / 非入口
+  `__main__`；历史用例全部迁 `tests/regression/`，手工联调迁 `scripts/dev/`；
+  `app/core/regression.py` 删除，CI 只跑 pytest（§3.144，architecture D46）。
 
 **下一步**：新业务能力 / 月末演示场景；评估按
 [docs/evaluation-plan.md](docs/evaluation-plan.md) 推进，需求与里程碑见
@@ -1251,11 +1254,10 @@ return name          # ← 用户手填的「hak180烫金机」
 **没有任何东西阻止它们复活** —— 下次有人动 `_normalize_choice` 的阈值、或"顺手清理"掉 RRF 里
 那个 `str()`，它们会无声地回来，外在表现只是"答案好像差了点"。
 
-**一条命令**：
+**一条命令**（2026-12-05 D46 起改为 `pytest -m regression`，见 §3.144）：
 
 ```bash
-.venv/Scripts/python.exe -m app.core.regression            # 只看结果表
-.venv/Scripts/python.exe -m app.core.regression --verbose  # 连日志一起看
+.venv/Scripts/python.exe -m pytest -m regression -q   # 历史事故用例
 ```
 
 11 条用例：那 8 个 bug（其中「审核拒绝」与「一条助手消息」是同一条用例守的）＋ 更早修过的
@@ -5370,9 +5372,39 @@ A/B 脚本的纯逻辑（trace 归一、百分位、聚合、对比、preload �
 不是目录结构。
 
 **验证**：`.venv/Scripts/python.exe -m pytest -q` → **184 passed / 22 skipped**；
-`.venv/Scripts/python.exe -m app.core.regression` → **42 通过 / 7 跳过 / 0 失败**；
+当时 `app.core.regression` → **42 通过 / 7 跳过 / 0 失败**（该 runner 已在 §3.144 删除）；
 全仓 grep 无 `app/agent/subagents`、`app.agent.subagents`、`get_subagent_app` 残留
 （结构文档里说明本次改名的两条历史对照除外）。
+
+### 3.144 测试代码与生产代码分离（D46，2026-12-05）
+
+**背景**：`app/` 里长期混着两套测试：51 个 `_check_*`（约 2346 行）和 50 个
+`__main__` 自测/演示块（约 1462 行），另有 `app/core/regression.py` 作为第二套 runner，
+CI 要跑 `pytest` + `python -m app.core.regression` 两步。Python 的 `app/` + `tests/`
+本来就等价 Java 的 `src/main` + `src/test`，问题不是顶层目录，而是测试代码内嵌。
+
+**改动**：
+- 全部 `_check_*` 机械迁到 `tests/regression/`（44 个测试文件），保留原函数名、
+  docstring、事故注释和「空列表 = 通过」契约；测试用 `@pytest.mark.regression` 标记，
+  真实依赖用 `@pytest.mark.integration` + `mongo_ready` / `milvus_ready` / `redis_ready`。
+- `app/core/regression.py` 删除；原 `CASES` 的事故索引保留在
+  [tests/regression/README.md](tests/regression/README.md)，CI 只跑 `pytest -q`。
+- 非入口 `__main__` 块：引用已迁 `_check_*` 的直接删除；手工联调/演示迁到
+  `scripts/dev/`（28 个脚本）；真正的 CLI / 服务入口保留（12 个文件）。
+- 测试夹具从生产模块搬走：`_FakeTimeout` / `_Fake429` / `_FakeRejected` /
+  `_FakeResponse` / `_sample_runs` / `_reset_cooldown` 等只存在于 tests。
+- 新增守卫 [tests/unit/test_no_embedded_tests.py](tests/unit/test_no_embedded_tests.py)：
+  `app/**` 出现 `def _check_` 或非白名单 `__main__` 直接失败。
+- **测试目录不镜像 `app/`**：文件按被测对象/行为命名，目录重构时不要求移动测试文件；
+  这是有意放弃严格镜像，减少 `app/` 重构对测试的连带修改。
+
+**验证**：
+- `.venv/Scripts/python.exe -m pytest -q` → **230 passed / 30 skipped**；
+- `.venv/Scripts/python.exe -m pytest -m regression -q` → **44 passed / 8 skipped**；
+- `.venv/Scripts/python.exe -m pytest tests/unit/test_no_embedded_tests.py -q` → 2 passed；
+- `python -m compileall -q scripts/dev app` 通过；全仓 `app/` 无 `_check_*`、无白名单外
+  `__main__`。
+- 手工 `scripts/dev/` 脚本只做了编译检查，未逐个连真实依赖运行。
 
 ## 4. 已知陷阱（踩过的坑，务必注意）
 
@@ -5908,10 +5940,12 @@ get_history_mongo_tool().db['chat_message'].delete_many(
   （那 8 个、加上后来的图片白名单那个，全是这种）。
   照 §3.19 / §3.24 的现成套路走，四步：
 
-  1. 写 `_check_xxx() -> list[str]`，**贴在它所守护的代码旁边**（不是建 `tests/` 目录）
-  2. **显式**加进 `app/core/regression.py` 的 `CASES`（那张清单是手写的，
-     它记的是「这个系统曾经怎么坏过」，自动发现扫不出这份记忆）
-  3. 依赖外部服务的用例标上 `mongo` / `redis` / `milvus` ——
+  1. 写 `_check_xxx() -> list[str]`，放到 `tests/regression/test_<对象>_checks.py`
+     （2026-12-05 D46 起测试代码不再贴生产模块；测试目录不镜像 `app/`）
+  2. **显式**加进该测试文件的 `PURE_CHECKS` / `MONGO_CHECKS` / `MILVUS_CHECKS` /
+     `REDIS_CHECKS` 列表，并用 `@pytest.mark.regression` —— 这张清单记的是
+     「这个系统曾经怎么坏过」，自动发现扫不出这份记忆
+  3. 依赖外部服务的用例标 `@pytest.mark.integration` + 对应 `*_ready` fixture ——
      没起容器时是 `SKIP` 而不是 `FAIL`
   4. **做一次 mutation check**：把修复破坏掉跑一遍，确认用例变红 ——
      **没验过的用例能不能兜住只是猜的**（首批第一次跑就漏了 2/8）
@@ -5930,11 +5964,12 @@ get_history_mongo_tool().db['chat_message'].delete_many(
 > —— 这是硬要求，规则与四步做法见 §6。
 
 ```bash
-# ★ 先跑这个：一条命令跑完全部回归用例（当前 115 条：89 条纯逻辑 + 18 mongo + 3 redis + 5 milvus；
-#   批次来历见 §8.10，清单以 app/core/regression.py 的 CASES 注释为准）
-#   依赖没起时对应用例标 SKIP、退出码仍 0；有 FAIL 才返回 1
-.venv/Scripts/python.exe -m app.core.regression
-.venv/Scripts/python.exe -m app.core.regression --verbose   # 连日志一起看（默认静音）
+# ★ 先跑这个：历史事故回归（2026-12-05 D46 起一条 pytest 入口；
+#   本地基线 44 passed / 8 skipped，缺 Mongo/Milvus/Redis 时相关用例 SKIP）
+.venv/Scripts/python.exe -m pytest -m regression -q
+
+# 全量测试（单元 + 回归 + 集成）
+.venv/Scripts/python.exe -m pytest -q
 
 # 查询运行记录：报表 + 读写往返自测（见 §3.22）
 .venv/Scripts/python.exe -m app.clients.mongo_run_clients 7
@@ -7242,7 +7277,7 @@ stop:{session_id}                       STRING   被请求停止的那一轮的 
 .venv/Scripts/python.exe -m app.utils.task_utils
 
 # 回归套件里也收了这几条（其中 3 条标了 redis 依赖，Redis 不在时 SKIP 而非 FAIL）
-.venv/Scripts/python.exe -m app.core.regression
+.venv/Scripts/python.exe -m pytest -m regression -q
 ```
 
 **验证做到哪**：真实链路跑通一轮问答（8 节点全亮、0 降级、5 配图、¥0.0102）；
@@ -7846,33 +7881,26 @@ Milvus 每次重新入库都会生成**全新的 chunk_id**，重复导入时旧
 一条命令跑完「那几个曾经坏过的不变量」：
 
 ```bash
-.venv/Scripts/python.exe -m app.core.regression
-.venv/Scripts/python.exe -m app.core.regression --verbose   # 连日志一起看（默认静音）
+.venv/Scripts/python.exe -m pytest -m regression -q
 ```
 
 **为什么要有它**：2026-10-06 一天修掉 8 个 bug，**全是静默的** —— 不报错、不崩溃、界面也不变样，
 只是功能悄悄失效（本地检索归零、有图变没图、多轮上下文为空……）。所以它们**一个都不是测试发现的**。
 用例只为一件事：**别让已经修好的问题悄悄复活**。它**发现不了新问题**。
 
-**115 条**（实际分布：**89 条纯逻辑** / 18 条 mongo / 3 条 redis / 5 条 milvus）；
-`CASES` 清单与逐批来历的注释在 `app/core/regression.py`，**以那里为准**（本节不再逐批列数字，
-避免文档与代码再次漂移）：最初那 11 条（8 个静默 bug + 更早修过的两个：流式图片标记边界、
-中断→恢复，再加会话列表）、任务状态搬到 Redis 时补的一批、运行记录落库、图片 URL 带空格、
-注入护栏、故障分类重试、数据报表与小修、标注脚手架、检索循环（2026-10-20）、
-步骤序号图（2026-10-20），以及 2026-10-21 起随**客服链路**（真实订单 / 物流 / 导购 /
-下单退款 / 催办 / Neo4j 开关）和**评估**（judge、评测用例格式）陆续追加的用例。
-冷启动 **约 17 秒**（实测 16.3~19.4 秒），其中 10 秒以上是**一次性 import 开销**；
-**以纯逻辑与打桩为主**：只有「手填型号」那条会真调一次 embedding（约 ¥0.00001），
-其余要么纯逻辑，要么打桩（模型 / 图 / httpx），都不调外部接口。
+**2026-12-05 D46 迁移后**：原 `app/core/regression.py` 已删除，115 条历史用例全部在
+`tests/regression/`，用 `@pytest.mark.regression` 标记；`pytest -m regression` 本地基线
+**44 passed / 8 skipped**。逐条对应关系与事故标签见
+[tests/regression/README.md](tests/regression/README.md)；函数 docstring 保留原始来历。
+历史批次从检索优先级、切分、任务状态，一直追加到 2026-10-21 起的**客服链路**
+（真实订单 / 物流 / 导购 / 下单退款 / 催办 / Neo4j 开关）和**评估**（judge、评测用例格式）；
+逐条索引见 [tests/regression/README.md](tests/regression/README.md)。
 
-三个刻意的设计：
+当前设计（D46）：
 
-- **不引 pytest、不建 `tests/`** —— 顺着项目既有约定 `_check_xxx() -> list[str]`，
-  用例**贴在它所守护的代码旁边**（`node_rrf._check_fusion`、`mongo_history_clients._check_history_order` …），
-  改那个文件的人立刻看得到
-- **显式列出清单，不自动发现** —— 「这几个曾经坏过」这件事本身就是清单的意义
-- **依赖不可用标 `SKIP` 而非 `FAIL`，退出码仍是 0**（只有 `FAIL` 才返回 1）——
-  否则 Docker 抖一下看起来就像回归了，这网很快就会没人信；默认静音日志，`--verbose` 可看
+- 全部 pytest，`@pytest.mark.regression` 显式标记；用例清单仍显式，不靠自动发现。
+- 依赖不可用标 `SKIP` 而非 `FAIL`；`pytest -m "not integration"` 可跳过真实依赖。
+- 手工联调脚本在 `scripts/dev/`，不参与 CI。
 
 **这张网是验过的**：把那 8 处修复**逐个破坏掉**，**8/8 对应用例都变红**（mutation check）。
 第一次跑只抓到 6/8，暴露了两个缺口并补齐（详见 HANDOFF §3.19）——

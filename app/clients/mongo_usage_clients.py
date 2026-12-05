@@ -21,7 +21,6 @@
     .venv/Scripts/python.exe -m app.clients.mongo_usage_clients 7      # 最近 7 天
 """
 import os
-import sys
 import time
 from collections import defaultdict
 from datetime import datetime, timedelta
@@ -310,16 +309,3 @@ def _print_report(days: float) -> None:
                   f"调用 {t['calls']:<3} tokens {t['tokens']:<8} "
                   f"session={t['session_id'] or '—'}")
     print(f"\n  看某次请求的明细：summarize_trace('<trace_id>')\n")
-
-
-if __name__ == '__main__':
-    from pymongo.errors import PyMongoError
-
-    days_arg = float(sys.argv[1]) if len(sys.argv) > 1 else 1.0
-    try:
-        _print_report(days_arg)
-    except (UsageStoreUnavailable, PyMongoError) as e:
-        # 连不上时给人话，别把 pymongo 的拓扑描述甩给用户（首次尝试超时也是这一类）
-        print(f"\n账本连不上：{type(e).__name__}。确认 MongoDB 已启动：docker start mongo\n")
-    except Exception as e:
-        print(f"\n读取账本失败：{e}\n")

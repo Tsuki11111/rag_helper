@@ -232,15 +232,3 @@ def clear_all() -> int:
     tool = get_dedup_tool()
     result = tool.collection.delete_many({})
     return result.deleted_count
-
-
-if __name__ == '__main__':
-    """本地测试：打印现有去重记录"""
-    logger.info(f"去重集合：{storage_config.mongo_db_name}.{COLLECTION_NAME}")
-    records = list_documents()
-    logger.info(f"当前已导入文档记录数：{len(records)}")
-    for r in records:
-        logger.info(
-            f"  {r.get('file_title')} | 产品={r.get('item_name')} | 切片={r.get('chunk_count')} | "
-            f"{r.get('status')} | {r.get('imported_at')}"
-        )

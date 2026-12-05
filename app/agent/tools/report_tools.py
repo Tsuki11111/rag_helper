@@ -11,7 +11,6 @@ from app.clients.its_mygo_client import call
 
 _PERIOD_LABEL = {"month": "本月", "year": "本年"}
 
-
 def get_consumption_report(period: str = "month", date: str = "") -> str:
     """查询当前登录用户的个人消费报告（金额、订单数、品类/店铺/商品排行）。
 
@@ -69,52 +68,3 @@ def get_consumption_report(period: str = "month", date: str = "") -> str:
         lines.append(f"全年 {len(monthly)} 个月有消费，最高是 {peak.get('month')}"
                      f"（¥{peak.get('amount')}）。")
     return "\n".join(lines)
-
-
-# ── 离线自测（用例贴在守护的代码旁边，registry 见 app/core/regression.py）──
-
-def _check_consumption_report() -> list:
-    """回归：参数正确、金额只来自接口、空数据/错误都有可读文案。"""
-    problems: list = []
-    real_call = call
-    captured: dict = {}
-
-    def _fake(path, method="POST", read_only=False, params=None, **kwargs):
-        captured.update(path=path, method=method, read_only=read_only, params=params)
-        return {
-            "label": "2026年11月", "orderCount": 3,
-            "paidAmount": "358.00", "refundedAmount": "0.00", "netAmount": "358.00",
-            "discountAmount": "20.00", "avgOrderAmount": "119.33",
-            "categories": [{"name": "办公设备", "amount": "199.00", "count": 2}],
-            "merchants": [{"name": "平台自营", "amount": "358.00"}],
-            "topProducts": [{"name": "RS-12 数字万用表", "amount": "318.00", "count": 2}],
-            "monthly": [{"month": "2026-11", "amount": "358.00"}],
-        }, ""
-
-    globals()["call"] = _fake
-    try:
-        text = get_consumption_report("month", "2026-11")
-        if captured.get("path") != "/internal/agent/reports/consumption":
-            problems.append(f"接口路径不对：{captured}")
-        if captured.get("method") != "GET" or not captured.get("read_only"):
-            problems.append(f"应走只读 GET：{captured}")
-        if (captured.get("params") or {}).get("period") != "month":
-            problems.append(f"参数不对：{captured.get('params')}")
-        for expected in ("共 3 笔订单", "¥358.00", "办公设备", "平台自营", "RS-12"):
-            if expected not in text:
-                problems.append(f"摘要缺少 {expected!r}：{text!r}")
-
-        # 无订单 → 明确说没有
-        globals()["call"] = lambda *a, **k: ({"label": "2026年11月", "orderCount": 0}, "")
-        empty = get_consumption_report("month")
-        if "还没有已支付" not in empty:
-            problems.append(f"空报告文案不对：{empty!r}")
-
-        # 接口错误 → 原样转述可读提示
-        globals()["call"] = lambda *a, **k: (None, "平台服务暂时不可用，请稍后再试。")
-        err = get_consumption_report("month")
-        if "暂时不可用" not in err:
-            problems.append(f"错误未转述：{err!r}")
-    finally:
-        globals()["call"] = real_call
-    return problems

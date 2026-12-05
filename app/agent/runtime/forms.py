@@ -27,15 +27,12 @@ FORM_TTL_SECONDS = 600
 # 当前这一轮要下发的表单（最多 1 张）。None 表示当前不在收集上下文（如子图/CLI）
 _FORMS: ContextVar[Optional[list]] = ContextVar("agent_forms", default=None)
 
-
 def reset_forms():
     """开一轮新的收集器（run_main_agent 用），返回 token 供 finally 复位。"""
     return _FORMS.set([])
 
-
 def reset_forms_token(token) -> None:
     _FORMS.reset(token)
-
 
 def add_form(form: Dict[str, Any]) -> None:
     """把表单放进当前轮的收集器；不在收集上下文时忽略（例如离线调用）。"""
@@ -49,10 +46,8 @@ def add_form(form: Dict[str, Any]) -> None:
         return
     bucket.append(form)
 
-
 def current_forms() -> List[Dict[str, Any]]:
     return list(_FORMS.get() or [])
-
 
 def merge_forms(forms: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """去重保序（按 form_id）；空值过滤。"""
@@ -66,7 +61,6 @@ def merge_forms(forms: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         seen.add(fid)
         out.append(form)
     return out
-
 
 def build_form(form_type: str, title: str, fields: List[Dict[str, Any]],
                meta: Dict[str, Any] = None, description: str = "",
@@ -85,7 +79,6 @@ def build_form(form_type: str, title: str, fields: List[Dict[str, Any]],
         # created_at 只在服务端用：过期判断；前端可以忽略
         "created_at": now,
     }
-
 
 # ── 具体表单：首发退款原因 + 改地址 ──
 
@@ -118,7 +111,6 @@ def request_refund_reason_form(order_no: str) -> str:
     return (f"已下发退款原因表单（订单 {no}）。请让用户在下方表单里选择原因并提交；"
             f"提交后会直接生成退款草稿，**现在还没有申请退款**。")
 
-
 def request_address_edit_form(address_id: int) -> str:
     """给用户下发「修改收货地址」表单（**只下发表单，不直接改地址**）。
 
@@ -150,7 +142,6 @@ def request_address_edit_form(address_id: int) -> str:
     return (f"已下发收货地址表单（地址 id={aid}）。请让用户修改后提交；"
             f"提交后会直接更新这条地址，**现在还没有改**。")
 
-
 # ── 回传处理：按 form_type 直接调工具 ──
 
 def _find_pending_form(history: List[Dict[str, Any]], form_id: str) -> Optional[Dict[str, Any]]:
@@ -173,7 +164,6 @@ def _find_pending_form(history: List[Dict[str, Any]], form_id: str) -> Optional[
         return None
     return form
 
-
 def _claim_form(form: Dict[str, Any]) -> bool:
     """
     原子认领表单（Redis SET NX）。历史检查不是原子的：两个并发回传都能在
@@ -194,7 +184,6 @@ def _claim_form(form: Dict[str, Any]) -> bool:
         logger.warning(f"[forms] 表单认领失败，退回历史检查：{type(e).__name__}: {e}")
         return True
 
-
 def _release_form_claim(form: Dict[str, Any]) -> None:
     """工具执行失败时释放认领，让用户可以重试；成功后认领保留到 TTL 结束。"""
     fid = form.get("form_id") or ""
@@ -204,7 +193,6 @@ def _release_form_claim(form: Dict[str, Any]) -> None:
         pass
     except Exception as e:
         logger.warning(f"[forms] 表单认领释放失败：{type(e).__name__}: {e}")
-
 
 def dispatch_form_result(form_id: str, values: Dict[str, str],
                          history: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -291,124 +279,3 @@ def dispatch_form_result(form_id: str, values: Dict[str, str],
 
     return {"ok": False, "kind": "unsupported", "form": form,
             "answer": "暂不支持这种表单，请用文字说明。"}
-
-
-# ── 离线自测 ──
-
-def _check_forms_roundtrip() -> list:
-    """回归：下发 → 回传 → 按 form_type 调工具；过期/重复/缺值都拒绝。"""
-    problems = []
-    real_bucket = _FORMS.set([])
-    try:
-        text = request_refund_reason_form("20261107164942602122")
-        forms = current_forms()
-        if len(forms) != 1:
-            problems.append(f"表单未入收集器：{forms}")
-        if "表单" not in text or "还没有申请退款" not in text:
-            problems.append(f"下发文案口径不对：{text!r}")
-        form = forms[0]
-        if form.get("form_type") != "refund_reason":
-            problems.append(f"form_type 不对：{form.get('form_type')}")
-        if (form.get("meta") or {}).get("orderNo") != "20261107164942602122":
-            problems.append(f"meta 没带订单号：{form.get('meta')}")
-        # 评审结论 §9：原因选项由平台补全，rag_helper 不硬编码
-        if (form.get("fields") or [{}])[0].get("options"):
-            problems.append("退款原因选项不应由 rag_helper 硬编码")
-    finally:
-        _FORMS.reset(real_bucket)
-
-    # 回传：直接调工具（打桩 prepare_refund，验证参数是表单里的 reason）
-    import app.agent.capabilities.order_service.api.actions as oa
-    real_prepare = oa.prepare_refund
-    calls = []
-
-    def _fake_prepare(order_no, reason=""):
-        calls.append((order_no, reason))
-        return "退款申请草稿已生成（尚未提交）。"
-
-    oa.prepare_refund = _fake_prepare
-    try:
-        form = build_form(form_type="refund_reason", title="t",
-                          fields=[{"name": "reason", "type": "select"}],
-                          meta={"orderNo": "NO1"})
-        history = [{"role": "assistant", "forms": [form]}]
-        result = dispatch_form_result(form["form_id"], {"reason": "商品有瑕疵"}, history)
-        if not result.get("ok") or calls != [("NO1", "商品有瑕疵")]:
-            problems.append(f"回传未直接调工具：result={result} calls={calls}")
-        if "退款申请草稿" not in result.get("answer", ""):
-            problems.append(f"回传回答不对：{result.get('answer')!r}")
-
-        # 已用过（历史里出现 form_result_for）→ 拒绝
-        used_hist = [{"role": "assistant", "forms": [form]},
-                     {"role": "assistant", "form_result_for": form["form_id"]}]
-        again = dispatch_form_result(form["form_id"], {"reason": "其他"}, used_hist)
-        if again.get("kind") != "expired":
-            problems.append(f"重复提交未被拒绝：{again}")
-
-        # 过期 → 拒绝
-        old = build_form(form_type="refund_reason", title="t", fields=[], meta={"orderNo": "NO1"})
-        old["created_at"] = int(time.time()) - FORM_TTL_SECONDS - 10
-        expired = dispatch_form_result(old["form_id"], {"reason": "其他"},
-                                       [{"role": "assistant", "forms": [old]}])
-        if expired.get("kind") != "expired":
-            problems.append(f"过期表单未被拒绝：{expired}")
-
-        # 缺原因 → 拒绝
-        missing = dispatch_form_result(form["form_id"], {}, [{"role": "assistant", "forms": [form]}])
-        if missing.get("kind") != "invalid":
-            problems.append(f"缺值未被拒绝：{missing}")
-
-        # 改地址：下发 + 回传直接调 Java 内部接口（打桩）
-        real_bucket = _FORMS.set([])
-        try:
-            addr_text = request_address_edit_form(1590)
-            addr_forms = current_forms()
-        finally:
-            _FORMS.reset(real_bucket)
-        if not addr_forms or addr_forms[0].get("form_type") != "address_edit":
-            problems.append(f"地址表单未下发：{addr_forms}")
-        addr_form = addr_forms[0] if addr_forms else {}
-        import app.clients.its_mygo_client as imc
-        real_call = imc.call
-        sent = {}
-
-        def _fake_call(path, payload=None, **kwargs):
-            sent.update(path=path, payload=payload)
-            return {"summary": {"address": {"receiver": "李四", "address": "杭州市西湖区"}}}, ""
-
-        imc.call = _fake_call
-        try:
-            addr_result = dispatch_form_result(
-                addr_form.get("form_id"),
-                {"receiver": "李四", "phone": "13800002222", "province": "浙江省",
-                 "city": "杭州市", "district": "西湖区", "detail": "文三路 1 号"},
-                [{"role": "assistant", "forms": [addr_form]}])
-        finally:
-            imc.call = real_call
-        if not addr_result.get("ok") or sent.get("path") != "/internal/agent/actions/address":
-            problems.append(f"改地址未走内部接口：{addr_result} / {sent}")
-        if addr_result.get("ok") and "已更新" not in addr_result.get("answer", ""):
-            problems.append(f"改地址回答不对：{addr_result.get('answer')!r}")
-        # 必填缺失 → 拒绝且不调接口
-        sent.clear()
-        imc.call = _fake_call
-        try:
-            addr_missing = dispatch_form_result(
-                addr_form.get("form_id"), {"receiver": "李四"},
-                [{"role": "assistant", "forms": [addr_form]}])
-        finally:
-            imc.call = real_call
-        if addr_missing.get("kind") != "invalid" or sent:
-            problems.append(f"地址必填缺失未拦下：{addr_missing} / {sent}")
-    finally:
-        oa.prepare_refund = real_prepare
-    return problems
-
-
-if __name__ == "__main__":
-    problems = _check_forms_roundtrip()
-    if problems:
-        for p in problems:
-            print("FAIL", p)
-        raise SystemExit(1)
-    print("OK 表单回传自测通过")

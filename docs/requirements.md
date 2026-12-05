@@ -910,8 +910,8 @@ Java 网关与 ItsMyGo 前端，另立需求；当前保留 final + 打字机以
 
 **范围**：
 
-- `pytest` 加入 dev 依赖与 `uv.lock`；CI 同时跑 `pytest -q` 与
-  `python -m app.core.regression`。
+- `pytest` 加入 dev 依赖与 `uv.lock`；CI 跑 `pytest -q`
+  （D46 起不再保留 `app.core.regression` 第二套 runner）。
 - `tests/` 分层：`unit/`（纯逻辑）、`regression/`（迁移的回归）、`integration/`
   （真实 Mongo/Redis/Milvus，缺服务自动 SKIP）。
 - 现有 `test_event_checks.py` / `test_stream_buffer_checks.py` 改成真正的 `test_*`；

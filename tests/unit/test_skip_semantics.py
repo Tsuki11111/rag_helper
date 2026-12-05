@@ -1,7 +1,7 @@
 """检查函数的跳过语义：`__SKIP__: 原因` 只在没有真实问题时算跳过。
 
-与 `app/core/regression.py` 的旧 runner 对齐；各 `test_*_checks.py` 共用
-`tests/conftest.py` 的 `assert_passed` fixture，这里钉住它的三种输入。
+各 `test_*_checks.py` 共用 `tests/conftest.py` 的 `assert_passed` fixture，
+这里钉住它的三种输入。
 """
 import pytest
 

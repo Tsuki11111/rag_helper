@@ -9,8 +9,7 @@ def assert_passed():
     """把 `_check_*` 的「空列表 = 通过」契约翻译成 pytest。
 
     `__SKIP__: 原因` 只在**没有其它真实问题**时算跳过（数据未就绪），
-    否则仍按失败处理 —— 与 `app/core/regression.py` 的旧 runner 语义一致。
-    各 `test_*_checks.py` 的检查入口统一用它，避免每个文件各写一份。
+    否则仍按失败处理。各 `test_*_checks.py` 的检查入口统一用它，避免每个文件各写一份。
     """
     def _assert_passed(fn) -> None:
         problems = fn() or []

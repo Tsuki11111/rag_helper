@@ -237,7 +237,7 @@ agent 工具 prepare（只生成草稿，不执行） → Java 落 agent_actions
 
 ---
 
-## 6. 决策记录（D1–D45）
+## 6. 决策记录（D1–D46）
 
 > 原 `docs/decisions-evolution.md` 已并入本节。现状备注截至 2026-11-05。
 
@@ -288,6 +288,7 @@ agent 工具 prepare（只生成草稿，不执行） → Java 落 agent_actions
 | D43 | **失败与缓存的语义分层：依赖不可用 ≠ 知识库无内容；缓存键带知识库版本；表单用 Redis 原子认领；降级结果不回写缓存** | 评审发现四类「静默错误」：Milvus 不可用被记成 no_match、导入后旧缓存继续命中、并发表单双提交、重排抖动被缓存 10 分钟。共同根因是**把不同失败折叠成同一个返回值**。做法是让失败形态显式化：resolver 增加 `unavailable` 状态并在 outcome 记 `error`；检索缓存键加入 `rag:kb:cache-version`（导入/撤回自增）与联网开关，空/降级结果不入缓存；表单用 Redis `SET NX` 认领、工具失败释放；语义索引把网络 IO 移出锁并做单飞 + 失败负缓存。跨仓安全项（MinIO 预签名、票据绑定）不在本次范围 | 2026-11-23 落地；新增 10 组 pytest；全量单测/回归通过 |
 | D44 | **主 agent 拓扑收敛为「1 主 + 2 子 + 2 直连工具域」**：`product-guide`（get_user_profile / search_products / semantic_search_products / list_categories）与 `policy-agent`（search_platform_policy）从 subagent 拍平为主 agent 直连工具；subagent 只保留 product-kb（检索图）与 order-service（订单 / 写操作） | 导购与政策各自只有 1~4 个工具，且强依赖本轮对话上下文；独立 subagent 会多一次串行 LLM 调用和 task 描述转述，延迟与信息损耗都不划算。product-kb 是编译好的重图，订单域有写操作与票据边界，二者继续用 subagent 做上下文/安全隔离。工具直连后仍走同一 trace 映射与商品卡 ContextVar，不改变 Java 契约 | 2026-12-05 落地；`MAIN_AGENT_TOOLS` 直接包含 `PRODUCT_GUIDE_TOOLS` + `search_platform_policy`；`subagents=[RAG_SUBAGENT, ORDER_SUBAGENT]`；回归 `_check_guide_tools_wired` / `_check_subagent_registry_1_plus_2` / `_check_policy_tool_wired`；全量 170 通过 / 22 跳过；2026-12-05 D45 进一步去掉 subagent |
 | D45 | **主循环去 deepagents，改 LangChain `create_agent`；product-kb 包成 `search_product_kb` 工具，order-service 先做工具组** | deepagents 只剩 `task` 一层间接：product-kb 是编译好的图、order-service 是 9 个工具，二者都可以直接以工具形态挂到主 agent；去掉一层串行 LLM / task 转述，事件映射也更简单。`create_agent` 已提供 model↔tools 循环与流式，deadline / stop / usage / 表单 / 票据仍在业务层，不需要自写 StateGraph。order-service 的隔离价值用 eval 验证，保留升级为 LangGraph 子图的路径 | 2026-12-05 落地；`MAIN_AGENT_TOOLS` = search_product_kb + 导购 4 + 政策 1 + ORDER_TOOLS 9 + 表单 2 + 消费报告 + 话术；`create_agent` 不接 checkpointer；`stream(subgraphs=True)` 保持 3 元 chunk，移除 task / subagent 分支；删除 `deepagents` 依赖与四个 subagent 包装；A/B（TTFT / p50/p95 / tokens / 工具选择准确率）待联合环境 |
+| D46 | **测试代码与生产代码彻底分离：`app/` 不含 `_check_*` / 非入口 `__main__`，全部 pytest；历史用例迁 `tests/regression/`，手工联调迁 `scripts/dev/`** | Python 的 `app/` + `tests/` 已等价 Java 的 `src/main` + `src/test`，真正的问题是 51 个 `_check_*`（约 2346 行）和 50 个 `__main__` 块（约 1462 行）内嵌在生产模块里；`app/core/regression.py` 又是第二套 runner，CI 要双跑。做法是机械搬迁：保留原 docstring、事故注释和「空列表 = 通过」契约；测试目录**不镜像 `app/`**，避免目录重构时连带移动测试文件；守卫用例禁止新增内嵌测试。D41/D42 的「双入口、随触达迁移」由本条收口 | 2026-12-05 落地；pytest **230 passed / 30 skipped**，`pytest -m regression` **44 passed / 8 skipped**；删除 `app/core/regression.py`；CI 只跑 pytest；手工块在 `scripts/dev/` |
 
 **三条业务红线**（做任何业务工具 / 子图时都成立）：
 1. LLM / RAG **永远不直接写业务库**——只能「提议动作」，由 Java 校验并执行；

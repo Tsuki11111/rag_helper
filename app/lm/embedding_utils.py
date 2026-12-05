@@ -207,31 +207,3 @@ def generate_embeddings(texts, text_type="document", output_type="dense"):
     logger.success(f"{len(texts)}条文本向量生成完成，维度={embedding_config.dimension}")
 
     return result
-
-
-def _check_embedding_config() -> list:
-    """回归：原生端点校验 + sparse 响应转换。"""
-    problems = []
-    got = _to_sparse_dict([
-        {"index": 12, "token": "退货", "value": 0.5},
-        {"index": "34", "token": "退款", "value": "0.25"},
-        {"index": 56, "value": 0},          # 零权重丢弃
-        {"index": "bad", "value": 0.1},     # 非法 index 丢弃
-    ])
-    if got != {12: 0.5, 34: 0.25}:
-        problems.append(f"sparse_embedding 转换不对：{got!r}")
-
-    real_base = embedding_config.base_url
-    try:
-        embedding_config.base_url = "https://dashscope.aliyuncs.com/api/v1"
-        if _endpoint() != f"https://dashscope.aliyuncs.com/api/v1{NATIVE_EMBEDDING_PATH}":
-            problems.append(f"原生端点拼接不对：{_endpoint()!r}")
-        embedding_config.base_url = "https://dashscope.aliyuncs.com/compatible-mode/v1"
-        try:
-            _endpoint()
-            problems.append("compatible-mode 没有被拒绝，sparse 会静默变空")
-        except ValueError:
-            pass
-    finally:
-        embedding_config.base_url = real_base
-    return problems

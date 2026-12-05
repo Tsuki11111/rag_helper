@@ -48,12 +48,14 @@ app/
     product_guide / order_service / policy / tone_faq / storage / service / auth ...
   importing/                # 导入 ETL：graph / state / api / nodes
   eval/                     # 评测：cases / judge / runner / case_store
-  core/                     # 横切关注点：logger / usage / 护栏 / 回归 runner
+  core/                     # 横切关注点：logger / usage / 护栏 / 依赖探活
   utils/                    # 历史工具（任务状态、SSE、路径、文档管理）——待迁
   lm/                       # LLM / embedding / rerank / BM25 客户端
-scripts/                    # 一次性运维脚本（argparse / main）
+scripts/                    # 运维脚本（argparse / main）
+scripts/dev/                # 手工联调脚本（原 app/ 里的 __main__ 自测块）
 prompts/                    # 所有提示词资产（*.prompt）
-tests/regression/           # 现有回归用例（pytest 迁移待做）
+tests/                      # 所有测试代码；按 unit / regression / integration 分层
+  regression/README.md      # 历史事故用例索引（对应关系，不镜像 app 目录）
 ```
 
 ## 2. 依赖方向
@@ -94,13 +96,19 @@ entrypoints → agent / importing / eval → clients / conf / lm / core / utils
 
 ## 5. 测试
 
-- **pytest 已接入**（dev 依赖 + CI）：`tests/unit/` 纯逻辑、`tests/regression/` 迁移回归、
-  `tests/integration/` 真实 Mongo/Redis/Milvus；缺服务时集成用例 SKIP，不 FAIL。
-- `app/core/regression.py` 继续承接历史 `_check_*` 与项目级接线；CASES 显式列出，不自动发现。
-- **新增用例优先写 pytest**；不要再往生产模块加 `_check_*`。已迁到 pytest 的检查
-  必须从生产模块与 regression CASES 删除，避免重复跑。
-- 当前规模（2026-11-22，批次 5 后）：pytest **125 条**、regression **49 条**。
-- 历史 `_check_*` 仍有约 51 个留在小型模块里（多数每模块 1–2 条），随触达迁移。
+- **生产代码（`app/`）不含测试**：不定义 `_check_*`，不保留非入口的 `__main__` 自测块。
+  守卫用例 `tests/unit/test_no_embedded_tests.py` 会在新增时直接失败。
+- 所有测试在 `tests/`：`unit/` 纯逻辑、`regression/` 历史事故回归、
+  `integration/` 真实 Mongo/Redis/Milvus；缺服务时集成用例 SKIP，不 FAIL。
+- 历史 `_check_*` 已于 2026-12-05 D46 全部迁到 `tests/regression/`；
+  `tests/regression/README.md` 保留原 `CASES` 的事故索引。
+- **测试目录不镜像 `app/`**：文件按被测对象/行为命名；`app/` 目录调整时通常只改 import，
+  不要求移动测试文件。
+- 手工联调/演示脚本放 `scripts/dev/`；真正的 CLI / 服务入口才保留 `__main__`。
+- 新增用例优先写 pytest；`pytest -m regression` 只跑历史回归，
+  `pytest -m "not integration"` 跳过真实依赖。
+- 当前规模（2026-12-05）：pytest **230 passed / 30 skipped**；
+  其中 `-m regression` **44 passed / 8 skipped**。
 
 ## 6. 配置与日志
 

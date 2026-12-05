@@ -198,20 +198,3 @@ def copy_query_state(state: QueryGraphState, **overrides) -> QueryGraphState:
     new_state = copy.deepcopy(state)
     new_state.update(overrides)
     return new_state
-
-
-if __name__ == "__main__":
-    # 测试
-    state = create_query_default_state(
-        session_id="test_001",
-        original_query="华为P60怎么样?",
-        is_stream=False
-    )
-    print("初始化状态：", state)
-
-    # 复制状态
-    new_state = copy_query_state(
-        state,
-        original_query="修改后的问题"
-    )
-    print("复制后的状态：", new_state)

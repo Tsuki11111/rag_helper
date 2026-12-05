@@ -78,28 +78,3 @@ def node_policy_chunks(state: ImportGraphState) -> ImportGraphState:
     finally:
         add_done_task(task_id, function_name)
     return state
-
-
-def _check_policy_import_chunks() -> list:
-    """回归：政策详情 → chunks 的字段与嵌入文本。"""
-    problems = []
-    detail = {
-        "policyKey": "refund",
-        "title": "退换货与售后政策",
-        "version": "1.0",
-        "sections": [
-            {"sectionNo": 1, "heading": "3. 退款时效",
-             "content": "商家审核通过后 1-3 个工作日原路退回。"},
-            {"sectionNo": 2, "heading": "2. 申请流程", "content": "在订单详情页提交申请。"},
-        ],
-    }
-    chunks = build_policy_chunks(detail, "refund")
-    if len(chunks) != 2:
-        problems.append(f"政策章节数不对：{len(chunks)}")
-    first = chunks[0] if chunks else {}
-    for field in ("title", "content", "policy_key", "section_no", "embedding_text"):
-        if not first.get(field):
-            problems.append(f"政策 chunk 缺少字段：{field}")
-    if "《退换货与售后政策》3. 退款时效" not in (first.get("embedding_text") or ""):
-        problems.append("政策 embedding_text 没有带政策标题/章节名")
-    return problems
