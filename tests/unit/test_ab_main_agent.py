@@ -57,6 +57,17 @@ def test_capabilities_deduplicate_in_order():
     assert ab.capabilities_from_trace(trace) == ["order", "form"]
 
 
+def test_all_current_trace_labels_are_mapped():
+    """工具标签改了但 A/B 映射没跟上，准确率会静默变成 0；这里提前拦住。"""
+    from app.agent.runtime.trace_labels import TRACE_TOOL_LABELS
+
+    unmapped = [
+        label for label in TRACE_TOOL_LABELS.values()
+        if label != "处理请求" and label not in ab._TOOL_DETAIL_CAPABILITIES
+    ]
+    assert not unmapped, f"这些 trace 标签没有能力映射：{unmapped}"
+
+
 def test_tool_selection_requires_expected_and_forbids():
     assert ab.tool_selection_ok(["product_kb"], ["product_kb"], [])
     assert not ab.tool_selection_ok(["guide"], ["product_kb"], [])

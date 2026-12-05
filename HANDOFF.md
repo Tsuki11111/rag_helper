@@ -5331,7 +5331,7 @@ deepagents 的 `task` 中间层只剩一次串行 LLM 和转述，事件映射�
   支持自动建旧版 worktree、独立 Mongo 库、往共享 Redis 写 10 分钟临时工具票据。
   用法见 evaluation-plan §5.3。
 
-**验证**：`uv sync --frozen` 后 `.venv/Scripts/python.exe -m pytest -q` → **183 passed / 22 skipped**；
+**验证**：`uv sync --frozen` 后 `.venv/Scripts/python.exe -m pytest -q` → **184 passed / 22 skipped**；
 `build_main_agent()` 冒烟通过（19 个工具、`CompiledStateGraph`）；
 `test_main_agent_loop.py` 用假模型验证工具真被调用、事件 / 台账 / 最终消息正确；
 A/B 脚本的纯逻辑（trace 归一、百分位、聚合、对比、preload 同 session）有单测，
