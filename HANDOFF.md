@@ -73,7 +73,7 @@
   （§3.142，architecture D45）；A/B 跑分脚本 `scripts/ab_main_agent.py` 已就绪，
   用法见 evaluation-plan §5.3，真实对比待联合环境启动后执行。
 - **目录按单 Agent 能力域重构（2026-12-05）**：`app/agent/subagents/` →
-  `app/agent/capabilities/`，检索图访问器 `get_subagent_app()` → `get_retrieval_app()`；
+  `app/agent/tools/`，检索图访问器 `get_subagent_app()` → `get_retrieval_app()`；
   纯改路径与命名，行为不变（§3.143）。
 - **测试代码与生产代码分离（2026-12-05）**：`app/` 不再有 `_check_*` / 非入口
   `__main__`；历史用例全部迁 `tests/regression/`，手工联调迁 `scripts/dev/`；
@@ -556,9 +556,9 @@ gRPC `ListSessions` 通过。随后与 ItsMyGo smoke 栈联合：`rag-agent` / `
 
 如果想照葫芦画瓢，这两个是现成的范例：
 
-- [node_search_embedding.py](app/agent/capabilities/product_kb/application/nodes/node_search_embedding.py) ——
+- [node_search_embedding.py](app/agent/tools/product_kb/application/nodes/node_search_embedding.py) ——
   改写问题 → 向量化 → `dense_search`（带 `item_name` 过滤）→ `embedding_chunks`
-- [node_search_embedding_hyde.py](app/agent/capabilities/product_kb/application/nodes/node_search_embedding_hyde.py) ——
+- [node_search_embedding_hyde.py](app/agent/tools/product_kb/application/nodes/node_search_embedding_hyde.py) ——
   LLM 生成假设文档 → 「问题 + 假设文档」向量化 → 检索 → `hyde_embedding_chunks` + `hyde_doc`
 
 两个节点的常量（`TOP_K = 5`、`SEARCH_EF = 64`、`OUTPUT_FIELDS`）一致，新节点照抄即可。
@@ -734,7 +734,7 @@ Neo4j 恢复后跑完整链路 **0 条降级**（无假阳性），四路召回�
 ### 3.9 用户主动暂停（已完成 ✅，2026-10-04）
 
 代码：取消标志在 `app/utils/task_utils.py`（`set_active_run` / `request_stop` /
-`is_stop_requested`），打断点在 [node_answer_output.py](app/agent/capabilities/product_kb/application/nodes/node_answer_output.py) 的
+`is_stop_requested`），打断点在 [node_answer_output.py](app/agent/tools/product_kb/application/nodes/node_answer_output.py) 的
 `_generate`，`paused` 事件由 [query_service.py](app/agent/api/query_service.py) 的
 `run_query_graph` 收尾时推，前端在 `chat.html` 的 `requestPause` 与 `paused` 监听。
 
@@ -852,10 +852,10 @@ B 的最早态 `answer=None` / `reranked=0`）；从检查点能读回 `answer` 
 
 ### 3.11 产品确认中断（图主动中断 · HITL）（已完成 ✅，2026-10-05）
 
-代码：[node_item_name_confirm.py](app/agent/capabilities/product_kb/application/nodes/node_item_name_confirm.py)
+代码：[node_item_name_confirm.py](app/agent/tools/product_kb/application/nodes/node_item_name_confirm.py)
 （分支 B/C 不再写 `answer`，改置 `need_confirm` + `clarify`）、新节点
-[node_ask_user.py](app/agent/capabilities/product_kb/application/nodes/node_ask_user.py)（含 `interrupt()`）、
-[main_graph.py](app/agent/capabilities/product_kb/application/graph.py) 的三分支路由、
+[node_ask_user.py](app/agent/tools/product_kb/application/nodes/node_ask_user.py)（含 `interrupt()`）、
+[main_graph.py](app/agent/tools/product_kb/application/graph.py) 的三分支路由、
 [query_service.py](app/agent/api/query_service.py) 的 `run_query_graph(resume=...)` 与
 `POST /query/{session_id}/resume`、前端 `chat.html` 的 `openStream` / `showConfirm` / `submitConfirm`。
 
@@ -1015,9 +1015,9 @@ DashScope 的报错体是 `{'error': {'code': 'data_inspection_failed'}}`，`str
 （重试无意义），但**也不该被当普通降级咽掉** —— 链路会一路降级（提取被拒 → 拿原问题检索 →
 生成节点再被拒一次），用户只看到一顿空答案，完全不知道是被审核了。所以：
 
-- [node_item_name_confirm.py](app/agent/capabilities/product_kb/application/nodes/node_item_name_confirm.py)：`step_3` 被拒时
+- [node_item_name_confirm.py](app/agent/tools/product_kb/application/nodes/node_item_name_confirm.py)：`step_3` 被拒时
   返回值多带 `rejected=True`，入口**跳过检索**、直接置 `answer` 让条件边短路到输出节点
-- [node_answer_output.py](app/agent/capabilities/product_kb/application/nodes/node_answer_output.py)：生成阶段才被拒的那条路，
+- [node_answer_output.py](app/agent/tools/product_kb/application/nodes/node_answer_output.py)：生成阶段才被拒的那条路，
   **流式推 ERROR 事件、非流式把话写进 `answer`**（否则非流式只会回一个空字符串）
 
 **验证做到哪**：`error_policy` 自测 18 个分类 + 5 个降级走向全过（含「事故复现式」：
@@ -1093,7 +1093,7 @@ DashScope 的报错体是 `{'error': {'code': 'data_inspection_failed'}}`，`str
 
 **症状**：生成答案时，多轮历史**永远返回「（无）」** —— 不报错、不降级，静默丢掉全部上下文。
 
-**原因**：[node_answer_output.py](app/agent/capabilities/product_kb/application/nodes/node_answer_output.py) 的 `_build_history`
+**原因**：[node_answer_output.py](app/agent/tools/product_kb/application/nodes/node_answer_output.py) 的 `_build_history`
 写的是 `m.get("content")`，而 `save_chat_message` 存进去的字段叫 **`text`**
 （实测历史文档字段：`_id / image_urls / item_names / rewritten_query / role / session_id / text / ts`
 —— 压根没有 `content`）。于是每一行都被 `if content:` 滤掉，函数一路返回 `"（无）"`，
@@ -1111,7 +1111,7 @@ DashScope 的报错体是 `{'error': {'code': 'data_inspection_failed'}}`，`str
 **顺带查清两件事，结论都是「不用改代码」**：
 
 - **README 里「答案配图未去重 / 未缩略」那条是错的**，已删。实测：后端 `_split_images`
-  本来就按 URL `seen` 去重（[:126](app/agent/capabilities/product_kb/application/nodes/node_answer_output.py)）；
+  本来就按 URL `seen` 去重（[:126](app/agent/tools/product_kb/application/nodes/node_answer_output.py)）；
   图片文件名是**内容哈希**，441 条切片 362 处引用、**362 个不同 URL、0 张被多个切片引用**；
   体积中位 **2 KB**、最大 252 KB（超 500KB 的 **0 张**）；尺寸宽最大 1267px、最极端比例 1.46；
   前端已 `width:100%` + `loading="lazy"` + 点击看原图。**去重与缩略图都没有收益，别去做。**
@@ -1501,7 +1501,7 @@ pymongo 默认的 **30 秒**，偏偏它又在每次问答的关键路径上。�
 
 **症状**（用户报的）：最近几轮问答**都召回不到图片**。
 
-**根因**：[node_answer_output.py](app/agent/capabilities/product_kb/application/nodes/node_answer_output.py) 的
+**根因**：[node_answer_output.py](app/agent/tools/product_kb/application/nodes/node_answer_output.py) 的
 `MARKDOWN_IMAGE_RE` 里 URL 捕获组写的是 `[^)\s]+` —— **把空白排除在外**。
 而导入时图片的 MinIO 对象名取自**文档名**，文档名一带空格，正文里的链接就长这样：
 
@@ -1568,7 +1568,7 @@ pymongo 默认的 **30 秒**，偏偏它又在每次问答的关键路径上。�
 **本地和联网都没召回任何东西 → 固定兜底答复 → 根本没调模型**。只要网上搜到点什么，
 就轮到模型自己拿主意。
 
-**这次做的（第一层：输出护栏）**：在 [node_answer_output.py](app/agent/capabilities/product_kb/application/nodes/node_answer_output.py)
+**这次做的（第一层：输出护栏）**：在 [node_answer_output.py](app/agent/tools/product_kb/application/nodes/node_answer_output.py)
 里加 `_looks_like_prompt_leak()` —— 答案里出现**我们自己的提示词原文**就整段换成拒答。
 
 | 设计 | 为什么 |
@@ -1959,7 +1959,7 @@ need_confirm 轮收尾推 `_clarify_fallback_text()` 的兜底文案 final（自
 ### 3.34 M3 完成：多 agent 调度闭环（模拟版）（已完成 ✅，2026-10-11）
 
 按用户收窄的范围——**只验多 agent 调度机制本身**，不设计订单业务。
-新增 [app/agent/capabilities/order_service/api/query.py](app/agent/capabilities/order_service/api/query.py)：
+新增 [app/agent/tools/order/api/query.py](app/agent/tools/order/api/query.py)：
 `query_order(order_no)` 返回**固定字符串**（刻意带上真实存在的型号
 「Brother HAK 180 烫金机」，复合链路才接得起来）；order-service 以**字典式声明**接入
 （tools + system_prompt，框架自动编译）——与 product-kb 的 `CompiledSubAgent`
@@ -3414,8 +3414,8 @@ Java 端口做一次真实 transient 重试验证（注意：停 Java 会让 tic
 或本地逻辑的工具放这里，业务动作仍留子 agent）。
 
 **改动**：
-- `get_consumption_report` 从 `order_service_agent/tools/report_tools.py` 迁到
-  `app/agent/tools/report_tools.py`，注册进 `MAIN_AGENT_TOOLS`（主 agent 直接调）；
+- `get_consumption_report` 从 `order_service_agent/tools/report.py` 迁到
+  `app/agent/tools/report.py`，注册进 `MAIN_AGENT_TOOLS`（主 agent 直接调）；
 - `ORDER_SUBAGENT["tools"]` 移除该工具，order-service 提示词里的消费报告规则同步删除；
 - 主 agent 提示词改为「由你直接调用 `get_consumption_report`，不需要委派 order-service」；
 - 回归新增「消费报告工具挂到主 agent」（83/0），mutation 可抓（工具不在主/仍在子/提示词回退）。
@@ -3633,7 +3633,7 @@ Java 目标测试 `AdminKnowledgeControllerTest` 4/4、`PlatformPolicyParserTest
 - `app/entrypoints/`：`agent_http.py`（8002）、`agent_grpc.py`（8003）、`import_http.py`（8001）承接
   uvicorn/gRPC 启动；路由与服务模块不再内嵌 `__main__` 启动块。
 - `app/agent/runtime/`：`main_agent.py`、`events.py`、`forms.py`、`stream_buffer.py`、`tool_context.py`、
-  `tool_errors.py`；`app/agent/capabilities/` 下按 `product_kb` / `product_guide` / `order_service` 统一命名。
+  `tool_errors.py`；`app/agent/tools/` 下按 `product_kb` / `product_guide` / `order_service` 统一命名。
 - `app/eval/`：`cases.py`、`case_store.py`、`judge.py`、`runner.py`；`query_service` 只挂 `eval_router`。
 - `tests/regression/`：`test_event_checks.py`、`test_stream_buffer_checks.py` 从 `tests/` 根移入并更新 registry。
 - `pyproject.toml`：ruff 基础规则 + pytest `testpaths`；`docs/structure.md` 记录目标目录与依赖方向。
@@ -3653,7 +3653,7 @@ Java 目标测试 `AdminKnowledgeControllerTest` 4/4、`PlatformPolicyParserTest
   key `its-my-go:agent:profile:{userId}`，缓存异常回退实时计算；无订单/足迹/收藏为冷启动。
   文件：`dto/profile/UserProfileView.java`、`Profile*Row.java`、`mapper/UserProfileMapper.java`、
   `service/UserProfileService(+Impl).java`、`controller/UserProfileController.java`。
-- **rag_helper**：`app/agent/capabilities/product_guide/infrastructure/profile_tools.py::get_user_profile()` 调内部接口，输出常买品类/
+- **rag_helper**：`app/agent/tools/product_guide/infrastructure/profile_tools.py::get_user_profile()` 调内部接口，输出常买品类/
   品牌/价格带/近期浏览/收藏/评分；冷启动与接口异常均给降级文本，并提醒不复述累计消费金额与订单明细。
   工具挂 `product-guide` 子智能体（不挂主 agent）；导购 system_prompt 要求先读画像、冷启动跳过；
   trace 显示「读取用户偏好」。
@@ -3736,7 +3736,7 @@ Java 目标测试 `AdminKnowledgeControllerTest` 4/4、`PlatformPolicyParserTest
 
 - **数据**：`data/product_catalog.json` 维护 7 个产品的标准名、别名、型号、品类、规格，
   以及部件/耗材到产品族的 `parts` 映射（如 `烫金膜盒` → HAK180 全幅/半幅）。
-- **解析**：`app/agent/capabilities/product_kb/application/product_resolver.py` 用目录 BM25 + 规则，
+- **解析**：`app/agent/tools/product_kb/application/product_resolver.py` 用目录 BM25 + 规则，
   顺序为部件 → 显式名/别名/型号 → 无 ASCII 型号 token 直接 none → BM25 候选；
   返回 `confirmed/candidates/none` 与 `variant_options/needs_variant`，不查文档证据。
 - **节点**：`step_3_extract_info` 改为 `step_3_rewrite_query`，只改写、不再输出
@@ -4778,7 +4778,7 @@ regression 49 通过 / 0 失败。
 
 **根因**：产品目录实际在仓库根 `data/product_catalog.json`，但 `product_resolver.py`
 用 `Path(__file__).parents[4]` 定位。四子智能体目录重构后文件从
-`app/agent/capabilities/product_kb/application/` 读取，`parents[4]` 是 `app/`，不是仓库根。
+`app/agent/tools/product_kb/application/` 读取，`parents[4]` 是 `app/`，不是仓库根。
 
 **影响**：不只是告警。`_load_config()` 返回空 dict，产品别名、型号、`model_names`、
 `variants`、`parts` 映射全部丢失，产品实体解析退化成只认 Milvus 里的标准名。
@@ -5357,14 +5357,14 @@ A/B 脚本的纯逻辑（trace 归一、百分位、聚合、对比、preload �
 继续叫 subagents 会让人误以为还有编排层。
 
 **改动**（纯重构，不改行为）：
-- `git mv app/agent/subagents app/agent/capabilities`，四个能力包（product_kb /
+- `git mv app/agent/subagents app/agent/tools`，四个能力包（product_kb /
   product_guide / order_service / policy_agent）位置不变，只改父包名。
 - 全仓 `app.agent.subagents` / `app/agent/subagents` 引用同步（应用代码、测试、
   `app/core/regression.py` 的动态模块路径、文档）。
 - `product_kb/application/graph.py`：`get_subagent_app()` → `get_retrieval_app()`，
   `_subagent_app` → `_retrieval_app`；`main_agent.py`、`node_answer_output.py` 自测与
   测试里的 patch 点同步。注释里「subagent 版」改为「工具版 / 检索图」。
-- `app/agent/capabilities/__init__.py` 补包说明；`docs/structure.md` 的目录树、
+- `app/agent/tools/__init__.py` 补包说明；`docs/structure.md` 的目录树、
   §2 依赖方向、§3 分层约定同步到新名字。
 
 **刻意没改**：usage 事件里的归因键 `rag_subagent` 保持不变 —— 它已经出现在历史账本
@@ -7437,7 +7437,7 @@ POST /query/{session_id}/stop   body: {"run_id": "974ef95c9fbc4e50"}
 ```
 
 相关代码：取消标志在 `app/utils/task_utils.py`，流式循环的打断点在
-`app/agent/capabilities/product_kb/application/nodes/node_answer_output.py`（`_generate`），
+`app/agent/tools/product_kb/application/nodes/node_answer_output.py`（`_generate`），
 `paused` 事件由 `query_service.run_query_graph` 在收尾时推，前端在 `chat.html` 的
 `requestPause` 与 `paused` 监听。
 

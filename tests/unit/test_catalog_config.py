@@ -1,5 +1,5 @@
 """产品目录文件必须能被 resolver 找到，且关键映射存在。"""
-from app.agent.capabilities.product_kb.application.product_resolver import (
+from app.agent.tools.product_kb.application.product_resolver import (
     CATALOG_PATH,
     _load_config,
 )

@@ -1,12 +1,12 @@
 """产品解析结果的键集契约：三个构造器同一套键，死键不再出现。"""
-import app.agent.capabilities.product_kb.application.nodes.node_item_name_confirm as confirm_node
-from app.agent.capabilities.product_kb.application.nodes.node_item_name_confirm import (
+import app.agent.tools.product_kb.application.nodes.node_item_name_confirm as confirm_node
+from app.agent.tools.product_kb.application.nodes.node_item_name_confirm import (
     _align_result_from_resolved,
 )
-from app.agent.capabilities.product_kb.application.product_resolver import (
+from app.agent.tools.product_kb.application.product_resolver import (
     ProductEntry, ProductResolver, ResolvedProduct, empty_result,
 )
-from app.agent.capabilities.product_kb.domain.outcome import SERVICE_UNAVAILABLE_ANSWER
+from app.agent.tools.product_kb.domain.outcome import SERVICE_UNAVAILABLE_ANSWER
 
 
 def _resolver() -> ProductResolver:

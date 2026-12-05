@@ -3,7 +3,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from app.agent.capabilities.product_guide.application.semantic_search_service import (
+from app.agent.tools.product_guide.application.semantic_search_service import (
     SemanticSearchService,
 )
 

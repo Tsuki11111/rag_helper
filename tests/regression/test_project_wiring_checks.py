@@ -95,7 +95,7 @@ def _check_config_boundary() -> list:
     }
     targets = [
         root / "app/clients",
-        root / "app/agent/capabilities",
+        root / "app/agent/tools",
         root / "app/agent/api",
         root / "app/importing",
     ]

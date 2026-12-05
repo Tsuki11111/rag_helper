@@ -211,7 +211,7 @@ except Exception as exc:
 ### 29. 引入类型检查（先窄后宽）
 
 - 仓库没有 `pyrightconfig.json` / `mypy.ini`，`pyproject` 的 dev 依赖只有 pytest。
-- 不建议全仓开：先只检查 `app/clients/`、`app/agent/capabilities/*/domain/`、`app/importing/state.py` 这些「形状契约」最集中的地方，用 `pyright --level error` 起步；跑通后再扩大。
+- 不建议全仓开：先只检查 `app/clients/`、`app/agent/tools/*/domain/`、`app/importing/state.py` 这些「形状契约」最集中的地方，用 `pyright --level error` 起步；跑通后再扩大。
 - 这一条与 P1 的 TypedDict 改动是配套的：没有检查器，TypedDict 只提供 IDE 补全，不会在 CI 拦错误。
 
 ### 30. 测试跳过语义统一

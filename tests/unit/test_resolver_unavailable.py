@@ -1,11 +1,11 @@
 """产品实体解析：依赖不可用不能伪装成 no_match。"""
 import pytest
 
-import app.agent.capabilities.product_kb.application.product_resolver as pr
-from app.agent.capabilities.product_kb.application.nodes.node_item_name_confirm import (
+import app.agent.tools.product_kb.application.product_resolver as pr
+from app.agent.tools.product_kb.application.nodes.node_item_name_confirm import (
     step_6_check_confirmation,
 )
-from app.agent.capabilities.product_kb.domain.outcome import (
+from app.agent.tools.product_kb.domain.outcome import (
     OUTCOME_ERROR,
     SERVICE_UNAVAILABLE_ANSWER,
     judge_outcome,

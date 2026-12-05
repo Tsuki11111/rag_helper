@@ -1,5 +1,7 @@
-﻿"""主 agent 直接挂载的共享工具（不放进能力包）。
+﻿"""主 agent 挂载的全部工具。
 
-这里的工具满足：跨域 / 轻量 / 只依赖 Java 内部接口或本地逻辑；
-订单、商品、知识库等业务动作仍留在 `app/agent/capabilities/` 的各自能力包里。
+- 业务域子包：`product_kb`（检索图）、`product_guide`、`order`、`policy`；
+- 单文件工具：`report`（消费报告）、`tone_faq`（话术）。
+
+主 agent 在 `app/agent/runtime/main_agent.py` 组装 `MAIN_AGENT_TOOLS`，本包不做注册。
 """

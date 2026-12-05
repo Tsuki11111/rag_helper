@@ -1,7 +1,7 @@
 """检索图接线回归用例（从 graph.py 迁出）。"""
 import pytest
 
-import app.agent.capabilities.product_kb.application.graph as _g
+import app.agent.tools.product_kb.application.graph as _g
 
 globals().update({k: v for k, v in vars(_g).items() if not k.startswith("__")})
 

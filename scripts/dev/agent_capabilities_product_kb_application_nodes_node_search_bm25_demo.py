@@ -1,13 +1,13 @@
-"""手工联调脚本：原 app/agent/capabilities/product_kb/application/nodes/node_search_bm25.py 的 __main__ 自测块（2026-12-05 D46 迁出）。
+"""手工联调脚本：原 app/agent/tools/product_kb/application/nodes/node_search_bm25.py 的 __main__ 自测块（2026-12-05 D46 迁出）。
 
 不参与 pytest / CI；需要真实依赖时按需手动运行。
 """
-import app.agent.capabilities.product_kb.application.nodes.node_search_bm25 as _mod
+import app.agent.tools.product_kb.application.nodes.node_search_bm25 as _mod
 
 globals().update({k: v for k, v in vars(_mod).items() if not k.startswith("__")})
 
 
-from app.agent.capabilities.product_kb.domain.state import create_query_default_state
+from app.agent.tools.product_kb.domain.state import create_query_default_state
 from app.utils.task_utils import clear_task
 
 session_id = "bm25_test"

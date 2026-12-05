@@ -43,17 +43,17 @@ from app.agent.runtime.forms import (
     reset_forms_token,
 )
 from app.conf.minio_config import normalize_image_url
-from app.agent.capabilities.order_service.application.graphs.shipment import run_urge_shipment
-from app.agent.capabilities.order_service.application.graphs.refund import run_urge_refund
-from app.agent.capabilities.order_service.application.graphs.order_confirmed import (
+from app.agent.tools.order.application.graphs.shipment import run_urge_shipment
+from app.agent.tools.order.application.graphs.refund import run_urge_refund
+from app.agent.tools.order.application.graphs.order_confirmed import (
     run_order_confirmed,
 )
-from app.agent.capabilities.order_service.api.tools import ORDER_TOOLS
-from app.agent.capabilities.policy_agent.api.tools import search_platform_policy
-from app.agent.capabilities.product_guide.api.tools import PRODUCT_GUIDE_TOOLS
-from app.agent.tools.report_tools import get_consumption_report
+from app.agent.tools.order.api.tools import ORDER_TOOLS
+from app.agent.tools.policy.api.tools import search_platform_policy
+from app.agent.tools.product_guide.api.tools import PRODUCT_GUIDE_TOOLS
+from app.agent.tools.report import get_consumption_report
 from app.agent.tools.tone_faq import search_tone_faq
-from app.agent.capabilities.product_guide.infrastructure.card_sink import (
+from app.agent.tools.product_guide.infrastructure.card_sink import (
     reset_product_cards,
     set_product_cards,
 )
@@ -92,13 +92,13 @@ from app.core.logger import logger
 from app.core.request_context import bind_context, raw_context, reset_context
 from app.core.usage_tracker import usage_context
 from app.lm.lm_utils import get_llm_client
-from app.agent.capabilities.product_kb.application.graph import get_retrieval_app
-from app.agent.capabilities.product_kb.application.product_resolver import resolve_product
-from app.agent.capabilities.product_kb.domain.outcome import (
+from app.agent.tools.product_kb.application.graph import get_retrieval_app
+from app.agent.tools.product_kb.application.product_resolver import resolve_product
+from app.agent.tools.product_kb.domain.outcome import (
     clarify_fallback_text,
     judge_outcome,
 )
-from app.agent.capabilities.product_kb.domain.state import from_messages
+from app.agent.tools.product_kb.domain.state import from_messages
 from app.utils.task_utils import (
     clear_active_run,
     clear_task,

@@ -1,7 +1,7 @@
 """产品确认节点回归用例（从 node_item_name_confirm.py 迁出）。"""
 import pytest
 
-import app.agent.capabilities.product_kb.application.nodes.node_item_name_confirm as _nc
+import app.agent.tools.product_kb.application.nodes.node_item_name_confirm as _nc
 
 globals().update({k: v for k, v in vars(_nc).items() if not k.startswith("__")})
 
@@ -43,7 +43,7 @@ def _check_rejection_shortcut() -> list:
     :return: 问题描述列表，空表示通过
     """
     from app.clients.mongo_history_clients import get_history_mongo_tool, get_recent_messages
-    from app.agent.capabilities.product_kb.domain.state import create_query_default_state
+    from app.agent.tools.product_kb.domain.state import create_query_default_state
     from app.utils.task_utils import clear_task
 
     sid = "selftest_rejection"
@@ -102,7 +102,7 @@ def _check_input_guard_shortcut() -> list:
     :return: 问题描述列表，空表示通过
     """
     from app.clients.mongo_history_clients import get_history_mongo_tool
-    from app.agent.capabilities.product_kb.domain.state import create_query_default_state
+    from app.agent.tools.product_kb.domain.state import create_query_default_state
     from app.utils.task_utils import clear_task
 
     class _ExplodingLLM:
@@ -251,7 +251,7 @@ def _check_align_result_wired() -> list:
 
     :return: 问题描述列表，空表示通过
     """
-    from app.agent.capabilities.product_kb.domain.state import create_query_default_state
+    from app.agent.tools.product_kb.domain.state import create_query_default_state
     from app.utils.task_utils import clear_task
 
     problems = []

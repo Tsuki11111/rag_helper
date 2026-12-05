@@ -123,7 +123,7 @@ entrypoints → agent / importing / eval → clients / conf / lm / core / utils
 - 所有提示词在 `prompts/`，代码通过 `load_prompt` 读取。
 - 四个能力包（`product_kb` 检索图 + `product_guide` / `order_service` / `policy_agent` 工具组）
   统一 `api/application/domain/infrastructure` 骨架；配置在 `app/conf`。
-- 2026-12-05 D45 更名：`app/agent/subagents/` → `app/agent/capabilities/`，
+- 2026-12-05 D45 更名：`app/agent/subagents/` → `app/agent/tools/`，
   检索图访问器 `get_subagent_app()` → `get_retrieval_app()`，与「单 Agent + 工具」架构对齐。
 - `its_mygo_client` / `policy_repository` 已上移到 `app/clients`，切断工具域互相 import。
 - product-guide 的 `get_user_profile` 已移入 `product_guide/infrastructure`。

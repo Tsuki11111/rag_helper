@@ -1,8 +1,8 @@
 """Java 目录上限：下单预检与导购全量目录都按 100 取数。"""
-from app.agent.capabilities.order_service.application.order_action_service import (
+from app.agent.tools.order.application.order_action_service import (
     OrderActionService,
 )
-from app.agent.capabilities.product_guide.infrastructure.catalog_gateway import (
+from app.agent.tools.product_guide.infrastructure.catalog_gateway import (
     JavaCatalogGateway,
 )
 from app.conf.order_service_config import order_service_config

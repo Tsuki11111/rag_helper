@@ -32,7 +32,7 @@ def _check_forms_roundtrip() -> list:
         _FORMS.reset(real_bucket)
 
     # 回传：直接调工具（打桩 prepare_refund，验证参数是表单里的 reason）
-    import app.agent.capabilities.order_service.api.actions as oa
+    import app.agent.tools.order.api.actions as oa
     real_prepare = oa.prepare_refund
     calls = []
 
