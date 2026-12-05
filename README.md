@@ -72,6 +72,13 @@ ItsMyGo Java 单体（端口 8088）
       └─ 工具回调 ──HTTP + X-Agent-Ticket──> ItsMyGo /internal/agent/**
 ```
 
+**全流程图**（点击图片查看原图）：
+
+[![买小购全流程图：浏览器 → Java 单体 → 主 Agent → subagent / 业务回调 → 回复与运营](docs/images/agent-flow.png)](docs/images/agent-flow.png)
+
+> 主链路之外，图中还画了输入护栏拒答、写操作「只 prepare + Java 确认执行」回路、
+> 停止生成，以及知识缺口数据飞轮；矢量版见 [docs/images/agent-flow.svg](docs/images/agent-flow.svg)。
+
 三条边界：
 
 1. **浏览器只跟 Java 说话**——Agent 服务不暴露公网，不保存用户登录态；

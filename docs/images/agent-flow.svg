@@ -1,0 +1,405 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1200" viewBox="0 0 1800 1200" font-family="'Microsoft YaHei UI','Microsoft YaHei','PingFang SC','Noto Sans SC',sans-serif">
+  <defs>
+    <marker id="m-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#3b6fd6"/>
+    </marker>
+    <marker id="m-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#6a4fd8"/>
+    </marker>
+    <marker id="m-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#1f9d6a"/>
+    </marker>
+    <marker id="m-orange" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#e07a35"/>
+    </marker>
+    <marker id="m-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#d9534f"/>
+    </marker>
+    <marker id="m-gray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#9aa3b2"/>
+    </marker>
+    <filter id="soft" x="-8%" y="-12%" width="116%" height="132%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#243b6b" flood-opacity="0.06"/>
+    </filter>
+  </defs>
+
+  <!-- 背景与外框 -->
+  <rect width="1800" height="1200" fill="#ffffff"/>
+  <rect x="20" y="60" width="1760" height="1100" rx="14" fill="#ffffff" stroke="#ccd5e3" stroke-width="1.5"/>
+  <path d="M34,60 H1766 A14,14 0 0 1 1780,74 V124 H20 V74 A14,14 0 0 1 34,60 Z" fill="#f6f8fb"/>
+  <line x1="20" y1="124" x2="1780" y2="124" stroke="#d9e0ea" stroke-width="1"/>
+
+  <!-- 泳道分隔 -->
+  <g stroke="#dfe4ee" stroke-width="1">
+    <line x1="352" y1="124" x2="352" y2="1120"/>
+    <line x1="776" y1="124" x2="776" y2="1120"/>
+    <line x1="1180" y1="124" x2="1180" y2="1120"/>
+    <line x1="1500" y1="124" x2="1500" y2="1120"/>
+  </g>
+
+  <!-- 标题 -->
+  <text x="900" y="34" text-anchor="middle" font-size="25" font-weight="700" fill="#1f2937" letter-spacing="1">一次买够 · 买小购 AI 智能客服全流程</text>
+  <text x="900" y="54" text-anchor="middle" font-size="11" fill="#667085">浏览器只跟 Java 说话 · agent 只在内网 · 模型不参与身份 · 写操作只 prepare，确认与执行在 Java</text>
+
+  <!-- 泳道表头 -->
+  <g>
+    <circle cx="56" cy="88" r="6" fill="none" stroke="#3b6fd6" stroke-width="1.8"/>
+    <path d="M44,108 c0,-8 5.4,-12 12,-12 s12,4 12,12" fill="none" stroke="#3b6fd6" stroke-width="1.8" stroke-linecap="round"/>
+    <text x="80" y="92" font-size="14" font-weight="700" fill="#1f2937">用户</text>
+    <text x="80" y="110" font-size="9.5" fill="#6b7280">浏览器 · 客服面板</text>
+  </g>
+  <g>
+    <path d="M382,80 l13,5 v8 c0,8 -6,13 -13,16 c-7,-3 -13,-8 -13,-16 v-8 z" fill="none" stroke="#3b6fd6" stroke-width="1.8" stroke-linejoin="round"/>
+    <text x="404" y="92" font-size="14" font-weight="700" fill="#1f2937">Java 单体</text>
+    <text x="404" y="110" font-size="9.5" fill="#6b7280">Spring Boot · REST + SSE</text>
+  </g>
+  <g>
+    <rect x="796" y="82" width="26" height="20" rx="5" fill="none" stroke="#6a4fd8" stroke-width="1.8"/>
+    <circle cx="804" cy="91" r="1.8" fill="#6a4fd8"/>
+    <circle cx="814" cy="91" r="1.8" fill="#6a4fd8"/>
+    <line x1="809" y1="82" x2="809" y2="76" stroke="#6a4fd8" stroke-width="1.8" stroke-linecap="round"/>
+    <circle cx="809" cy="75" r="1.8" fill="#6a4fd8"/>
+    <text x="832" y="92" font-size="14" font-weight="700" fill="#1f2937">买小购 主 Agent</text>
+    <text x="832" y="110" font-size="9.5" fill="#6b7280">deepagents · gRPC 8003</text>
+  </g>
+  <g>
+    <ellipse cx="1208" cy="84" rx="12" ry="4.5" fill="none" stroke="#6a4fd8" stroke-width="1.8"/>
+    <path d="M1196,84 v14 c0,2.5 5.4,4.5 12,4.5 s12,-2 12,-4.5 v-14" fill="none" stroke="#6a4fd8" stroke-width="1.8"/>
+    <path d="M1196,91 c0,2.5 5.4,4.5 12,4.5 s12,-2 12,-4.5" fill="none" stroke="#6a4fd8" stroke-width="1.4"/>
+    <text x="1230" y="92" font-size="14" font-weight="700" fill="#1f2937">专业节点与数据</text>
+    <text x="1230" y="110" font-size="9.5" fill="#6b7280">subagent · 检索图 · 存储</text>
+  </g>
+  <g>
+    <path d="M1514,82 h28 a4,4 0 0 1 4,4 v14 a4,4 0 0 1 -4,4 h-15 l-7,6 v-6 h-6 a4,4 0 0 1 -4,-4 v-14 a4,4 0 0 1 4,-4 z" fill="none" stroke="#1f9d6a" stroke-width="1.8" stroke-linejoin="round"/>
+    <text x="1554" y="92" font-size="14" font-weight="700" fill="#1f2937">回复与运营</text>
+    <text x="1554" y="110" font-size="9.5" fill="#6b7280">SSE · 记录 · 数据飞轮</text>
+  </g>
+
+  <!-- ============ 连线（先画，节点压在上面） ============ -->
+  <!-- 用户 -> Java -->
+  <path d="M308,224 H376" fill="none" stroke="#3b6fd6" stroke-width="1.8" marker-end="url(#m-blue)"/>
+  <text x="344" y="214" text-anchor="middle" font-size="9" fill="#3b6fd6">POST /converse</text>
+
+  <!-- Java 内部 -->
+  <path d="M530,280 V296" fill="none" stroke="#3b6fd6" stroke-width="1.8" marker-end="url(#m-blue)"/>
+  <path d="M680,358 H792" fill="none" stroke="#3b6fd6" stroke-width="1.8" marker-end="url(#m-blue)"/>
+  <text x="738" y="348" text-anchor="middle" font-size="9" fill="#3b6fd6">gRPC 8003</text>
+  <path d="M968,358 H986" fill="none" stroke="#3b6fd6" stroke-width="1.8" marker-end="url(#m-blue)"/>
+
+  <!-- 主 Agent 派发 subagent -->
+  <path d="M1170,358 H1206" fill="none" stroke="#6a4fd8" stroke-width="1.8" marker-end="url(#m-purple)"/>
+
+  <!-- subagent -> 汇总作答 -->
+  <path d="M1400,500 V520 H1047 V526" fill="none" stroke="#6a4fd8" stroke-width="1.8" marker-end="url(#m-purple)"/>
+
+  <!-- 汇总作答 -> SSE -->
+  <path d="M1164,580 H1536" fill="none" stroke="#3b6fd6" stroke-width="1.8" marker-end="url(#m-blue)"/>
+  <text x="1350" y="570" text-anchor="middle" font-size="9.5" fill="#3b6fd6">事件流 · 经 Java 转 SSE</text>
+
+  <!-- 回复与运营内部 -->
+  <path d="M1645,630 V646" fill="none" stroke="#3b6fd6" stroke-width="1.8" marker-end="url(#m-blue)"/>
+  <path d="M1645,760 V796" fill="none" stroke="#9aa3b2" stroke-width="1.6" stroke-dasharray="4 4" marker-end="url(#m-gray)"/>
+  <text x="1655" y="782" font-size="9" fill="#7a8496">记录</text>
+
+  <!-- 输入护栏命中 -->
+  <path d="M882,416 V440" fill="none" stroke="#e07a35" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#m-orange)"/>
+  <text x="892" y="434" font-size="9" fill="#e07a35">命中</text>
+
+  <!-- 停止 -->
+  <path d="M194,496 H376" fill="none" stroke="#9aa3b2" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#m-gray)"/>
+  <text x="287" y="488" text-anchor="middle" font-size="9" fill="#7a8496">停止 / 取消</text>
+
+  <!-- 动作卡：下发与确认 -->
+  <path d="M380,740 H278" fill="none" stroke="#d9534f" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#m-red)"/>
+  <text x="329" y="730" text-anchor="middle" font-size="9" fill="#d9534f">卡片拉取</text>
+  <path d="M278,790 H376" fill="none" stroke="#d9534f" stroke-width="1.8" marker-end="url(#m-red)"/>
+  <text x="329" y="782" text-anchor="middle" font-size="9" fill="#d9534f">确认</text>
+
+  <!-- 动作准备 -> 快照 -> 执行 -> 回写 -->
+  <path d="M530,692 V708" fill="none" stroke="#d9534f" stroke-width="1.8" marker-end="url(#m-red)"/>
+  <text x="540" y="704" font-size="8.5" fill="#d9534f">prepare</text>
+  <path d="M530,808 V824" fill="none" stroke="#d9534f" stroke-width="1.8" marker-end="url(#m-red)"/>
+  <text x="540" y="820" font-size="8.5" fill="#d9534f">CAS</text>
+  <path d="M680,872 H792" fill="none" stroke="#d9534f" stroke-width="1.8" marker-end="url(#m-red)"/>
+  <text x="736" y="864" text-anchor="middle" font-size="9" fill="#d9534f">内部事件</text>
+
+  <!-- 工具回调（双向） -->
+  <path d="M1230,500 V646 H686" fill="none" stroke="#6a4fd8" stroke-width="1.6" stroke-dasharray="5 4" marker-start="url(#m-purple)" marker-end="url(#m-purple)"/>
+  <text x="970" y="662" text-anchor="middle" font-size="9" fill="#6a4fd8">工具回调 · X-Agent-Ticket · 结果不含 PII</text>
+
+  <!-- 缺口 -> 数据飞轮 -->
+  <path d="M1480,300 H1500 V570" fill="none" stroke="#e07a35" stroke-width="1.6" stroke-dasharray="6 4"/>
+  <path d="M1500,590 V934 H792 V1030 H800" fill="none" stroke="#e07a35" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#m-orange)"/>
+  <text x="1190" y="926" text-anchor="middle" font-size="9.5" fill="#e07a35">本轮 no_match / web_only → 缺口池</text>
+
+  <!-- 数据飞轮内部 -->
+  <path d="M974,1030 H988" fill="none" stroke="#6a4fd8" stroke-width="1.6" marker-end="url(#m-purple)"/>
+  <path d="M1166,1030 H1180" fill="none" stroke="#6a4fd8" stroke-width="1.6" marker-end="url(#m-purple)"/>
+  <path d="M1358,1030 H1372" fill="none" stroke="#6a4fd8" stroke-width="1.6" marker-end="url(#m-purple)"/>
+  <path d="M1550,1030 H1564" fill="none" stroke="#1f9d6a" stroke-width="1.8" marker-end="url(#m-green)"/>
+
+  <!-- 写回：飞轮 -> 知识来源 -->
+  <path d="M1758,1030 V470 H1484" fill="none" stroke="#ffffff" stroke-width="5"/>
+  <path d="M1742,1030 H1758 V470 H1484" fill="none" stroke="#1f9d6a" stroke-width="1.8" marker-end="url(#m-green)"/>
+
+  <!-- ============ 节点 ============ -->
+  <!-- 用户提问 -->
+  <g filter="url(#soft)">
+    <rect x="44" y="168" width="264" height="112" rx="10" fill="#f5f8ff" stroke="#3b6fd6" stroke-width="1.6"/>
+    <circle cx="68" cy="194" r="11" fill="#3b6fd6"/>
+    <text x="68" y="198" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">1</text>
+    <text x="88" y="199" font-size="14" font-weight="700" fill="#1f2937">用户提问</text>
+    <text x="60" y="230" font-size="11.5" fill="#334155">商品 / 订单 / 售后 / 政策</text>
+    <text x="60" y="250" font-size="11.5" fill="#334155">客服面板 · 会话续聊</text>
+    <text x="60" y="268" font-size="10" fill="#7a8496">浏览器不直连 agent</text>
+  </g>
+
+  <!-- Java 接入 -->
+  <g filter="url(#soft)">
+    <rect x="380" y="180" width="300" height="100" rx="10" fill="#f5f8ff" stroke="#3b6fd6" stroke-width="1.6"/>
+    <circle cx="404" cy="206" r="11" fill="#3b6fd6"/>
+    <text x="404" y="210" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">2</text>
+    <text x="424" y="211" font-size="14" font-weight="700" fill="#1f2937">接入与鉴权</text>
+    <text x="396" y="238" font-size="10.8" fill="#334155">JWT → userId，角色实时推导</text>
+    <text x="396" y="256" font-size="10.8" fill="#334155">会话归属校验，越权 404</text>
+    <text x="396" y="274" font-size="10" fill="#7a8496">线程池满 → 429 客服繁忙</text>
+  </g>
+
+  <!-- Java 票据 + gRPC -->
+  <g filter="url(#soft)">
+    <rect x="380" y="300" width="300" height="116" rx="10" fill="#f5f8ff" stroke="#3b6fd6" stroke-width="1.6"/>
+    <circle cx="404" cy="326" r="11" fill="#3b6fd6"/>
+    <text x="404" y="330" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">3</text>
+    <text x="424" y="331" font-size="13.5" font-weight="700" fill="#1f2937">签票据 + gRPC Converse</text>
+    <text x="396" y="358" font-size="10.3" fill="#334155">工具票据（Redis，10 min）</text>
+    <text x="396" y="377" font-size="10.3" fill="#334155">authorization + x-user-id</text>
+    <text x="396" y="396" font-size="10.3" fill="#334155">x-agent-tool-ticket · deadline 240s</text>
+    <text x="396" y="412" font-size="9.8" fill="#7a8496">事件流回转 SSE</text>
+  </g>
+
+  <!-- 输入护栏 -->
+  <g filter="url(#soft)">
+    <rect x="796" y="300" width="172" height="116" rx="10" fill="#f8f5ff" stroke="#6a4fd8" stroke-width="1.6"/>
+    <circle cx="820" cy="326" r="11" fill="#6a4fd8"/>
+    <text x="820" y="330" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">4</text>
+    <text x="840" y="331" font-size="14" font-weight="700" fill="#1f2937">输入护栏</text>
+    <text x="812" y="360" font-size="10.5" fill="#334155">长度 / 注入模式</text>
+    <text x="812" y="380" font-size="10.5" fill="#334155">敏感主题</text>
+    <text x="812" y="400" font-size="10.5" fill="#334155">命中 → 固定拒答</text>
+  </g>
+
+  <!-- 护栏命中 -->
+  <g>
+    <rect x="796" y="444" width="172" height="58" rx="9" fill="#fff8f0" stroke="#e07a35" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <circle cx="812" cy="468" r="4" fill="#e07a35"/>
+    <text x="824" y="472" font-size="12" font-weight="700" fill="#b45309">命中：固定拒答</text>
+    <text x="812" y="492" font-size="9.8" fill="#9a6a3a">不烧模型 · 经 SSE 返回</text>
+  </g>
+
+  <!-- 主 Agent 编排 -->
+  <g filter="url(#soft)">
+    <rect x="990" y="280" width="180" height="150" rx="10" fill="#f8f5ff" stroke="#6a4fd8" stroke-width="1.6"/>
+    <circle cx="1014" cy="306" r="11" fill="#6a4fd8"/>
+    <text x="1014" y="310" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">5</text>
+    <text x="1034" y="311" font-size="13.5" font-weight="700" fill="#1f2937">主 Agent 编排</text>
+    <text x="1006" y="340" font-size="10" fill="#334155">读会话历史（按 user 过滤）</text>
+    <text x="1006" y="359" font-size="10" fill="#334155">deepagents：model ↔ tools</text>
+    <text x="1006" y="378" font-size="10" fill="#334155">派发 / 转述 / 澄清</text>
+    <text x="1006" y="397" font-size="10" fill="#334155">唯一对用户说话的「嘴」</text>
+    <text x="1006" y="418" font-size="9.6" fill="#7a8496">会话归属校验（agent 侧）</text>
+  </g>
+  <text x="990" y="452" font-size="9.6" fill="#6a4fd8">唯一「嘴」· subagent 只回结果</text>
+
+  <!-- subagent 容器 -->
+  <g>
+    <rect x="1210" y="140" width="270" height="360" rx="12" fill="#fbfaff" stroke="#6a4fd8" stroke-width="1.4"/>
+    <circle cx="1234" cy="166" r="11" fill="#6a4fd8"/>
+    <text x="1234" y="170" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">6</text>
+    <text x="1254" y="171" font-size="13.5" font-weight="700" fill="#1f2937">subagent 执行</text>
+    <text x="1254" y="189" font-size="9.4" fill="#7a8496">上下文隔离 · 只回最终结果</text>
+
+    <!-- 产品知识库 -->
+    <rect x="1222" y="200" width="246" height="100" rx="9" fill="#ffffff" stroke="#c9bdf2" stroke-width="1.2"/>
+    <text x="1232" y="219" font-size="11.4" font-weight="700" fill="#4c3a9e">产品知识库智能体 · 检索图</text>
+    <text x="1232" y="237" font-size="9.8" fill="#334155">产品确认 → 五路召回 → RRF</text>
+    <text x="1232" y="253" font-size="9.8" fill="#334155">→ 重排 → 证据判定</text>
+    <text x="1232" y="270" font-size="9.2" fill="#5b6577">dense+sparse · HyDE · BM25</text>
+    <text x="1232" y="286" font-size="9.2" fill="#5b6577">图谱 · 联网 · 不足时补检（默认关）</text>
+
+    <!-- 商品导购 -->
+    <rect x="1222" y="308" width="246" height="42" rx="8" fill="#ffffff" stroke="#c9bdf2" stroke-width="1.2"/>
+    <text x="1232" y="325" font-size="11.2" font-weight="700" fill="#4c3a9e">商品导购智能体</text>
+    <text x="1232" y="341" font-size="9.2" fill="#5b6577">关键词 / 分类 / 价格 / 语义 → 商品卡</text>
+
+    <!-- 订单服务 -->
+    <rect x="1222" y="358" width="246" height="42" rx="8" fill="#ffffff" stroke="#c9bdf2" stroke-width="1.2"/>
+    <text x="1232" y="375" font-size="11.2" font-weight="700" fill="#4c3a9e">订单服务智能体</text>
+    <text x="1232" y="391" font-size="9.2" fill="#5b6577">查订单 · 地址 · 下单/退款/催办草稿</text>
+
+    <!-- 平台政策 -->
+    <rect x="1222" y="408" width="246" height="42" rx="8" fill="#ffffff" stroke="#c9bdf2" stroke-width="1.2"/>
+    <text x="1232" y="425" font-size="11.2" font-weight="700" fill="#4c3a9e">平台政策智能体</text>
+    <text x="1232" y="441" font-size="9.2" fill="#5b6577">MySQL 章节原文 + Milvus 召回</text>
+
+    <text x="1232" y="472" font-size="9.2" fill="#7a8496">工具回调 Java：订单 / 目录 / 草稿</text>
+    <text x="1232" y="487" font-size="9.2" fill="#7a8496">导入：PDF/MD → 切分 → 主体识别 → Milvus</text>
+  </g>
+
+  <!-- 汇总作答 -->
+  <g filter="url(#soft)">
+    <rect x="930" y="530" width="234" height="100" rx="10" fill="#f8f5ff" stroke="#6a4fd8" stroke-width="1.6"/>
+    <circle cx="954" cy="556" r="11" fill="#6a4fd8"/>
+    <text x="954" y="560" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">7</text>
+    <text x="974" y="561" font-size="14" font-weight="700" fill="#1f2937">汇总作答（主 Agent）</text>
+    <text x="946" y="590" font-size="10.4" fill="#334155">汇总 subagent 结果</text>
+    <text x="946" y="609" font-size="10.4" fill="#334155">引用 / 配图 / 商品卡 / 表单</text>
+    <text x="946" y="626" font-size="9.6" fill="#7a8496">输出护栏（检索子图）</text>
+  </g>
+
+  <!-- SSE -->
+  <g filter="url(#soft)">
+    <rect x="1540" y="530" width="210" height="100" rx="10" fill="#f5f8ff" stroke="#3b6fd6" stroke-width="1.6"/>
+    <circle cx="1564" cy="556" r="11" fill="#3b6fd6"/>
+    <text x="1564" y="560" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">8</text>
+    <text x="1584" y="561" font-size="12.6" font-weight="700" fill="#1f2937">SSE 流式回复</text>
+    <text x="1556" y="588" font-size="9.6" fill="#334155">start / trace / delta</text>
+    <text x="1556" y="605" font-size="9.6" fill="#334155">usage / final / done</text>
+    <text x="1556" y="622" font-size="9.2" fill="#7a8496">20s 心跳 · final 后读到 EOF</text>
+  </g>
+
+  <!-- 结束 -->
+  <g filter="url(#soft)">
+    <rect x="1540" y="650" width="210" height="110" rx="10" fill="#f5f8ff" stroke="#3b6fd6" stroke-width="1.6"/>
+    <circle cx="1564" cy="676" r="11" fill="#3b6fd6"/>
+    <text x="1564" y="680" text-anchor="middle" font-size="11.5" font-weight="700" fill="#ffffff">9</text>
+    <text x="1584" y="681" font-size="12.6" font-weight="700" fill="#1f2937">结束 · 渲染回复</text>
+    <text x="1556" y="708" font-size="9.6" fill="#334155">Markdown 正文 + 执行流灰字</text>
+    <text x="1556" y="726" font-size="9.6" fill="#334155">商品卡 / 表单卡 / 动作卡</text>
+    <text x="1556" y="744" font-size="9.2" fill="#7a8496">Delta 追加 → final 替换</text>
+  </g>
+
+  <!-- 可观测 -->
+  <g filter="url(#soft)">
+    <rect x="1540" y="800" width="210" height="120" rx="10" fill="#f2fbf6" stroke="#1f9d6a" stroke-width="1.6"/>
+    <circle cx="1554" cy="824" r="4.5" fill="#1f9d6a"/>
+    <text x="1568" y="829" font-size="12.6" font-weight="700" fill="#145c42">记录日志 · 可观测</text>
+    <text x="1556" y="854" font-size="9.8" fill="#334155">trace_id = run_id</text>
+    <text x="1556" y="873" font-size="9.8" fill="#334155">query_runs 运行记录</text>
+    <text x="1556" y="892" font-size="9.8" fill="#334155">token 记账 + 轮次预算</text>
+    <text x="1556" y="910" font-size="9.6" fill="#5b6577">管理端评测回归</text>
+  </g>
+
+  <!-- 停止 -->
+  <g>
+    <rect x="44" y="470" width="150" height="52" rx="9" fill="#f8f9fb" stroke="#9aa3b2" stroke-width="1.4" stroke-dasharray="5 4"/>
+    <rect x="60" y="486" width="9" height="9" rx="1.5" fill="#7a8496"/>
+    <text x="76" y="495" font-size="11.6" font-weight="700" fill="#475569">停止生成</text>
+    <text x="60" y="512" font-size="9.2" fill="#7a8496">随时可停</text>
+  </g>
+  <g>
+    <rect x="380" y="470" width="300" height="52" rx="9" fill="#f8f9fb" stroke="#9aa3b2" stroke-width="1.4"/>
+    <text x="396" y="493" font-size="11.6" font-weight="700" fill="#475569">Stop：按 runId 断流</text>
+    <text x="396" y="511" font-size="9.2" fill="#7a8496">best-effort · SSE 收尾 · worker 取消</text>
+  </g>
+
+  <!-- 工具接口 -->
+  <g filter="url(#soft)">
+    <rect x="380" y="600" width="300" height="92" rx="10" fill="#f8f5ff" stroke="#6a4fd8" stroke-width="1.5"/>
+    <text x="396" y="624" font-size="11.4" font-weight="700" fill="#4c3a9e">内部工具接口 /internal/agent/**</text>
+    <text x="396" y="650" font-size="9.9" fill="#334155">查订单（无 PII）· 商品目录</text>
+    <text x="396" y="668" font-size="9.9" fill="#334155">动作 prepare：下单 / 退款 / 催办</text>
+    <text x="396" y="686" font-size="9.4" fill="#7a8496">只认票据 userId，模型不参与身份</text>
+  </g>
+
+  <!-- 动作快照 -->
+  <g filter="url(#soft)">
+    <rect x="380" y="712" width="300" height="96" rx="10" fill="#fff6f4" stroke="#d9534f" stroke-width="1.6"/>
+    <circle cx="398" cy="736" r="4.5" fill="#d9534f"/>
+    <text x="412" y="741" font-size="11.8" font-weight="700" fill="#9f2f2b">动作快照 agent_actions</text>
+    <text x="396" y="768" font-size="9.6" fill="#334155">PENDING_CONFIRM + 服务端快照</text>
+    <text x="396" y="786" font-size="9.6" fill="#334155">一次性提交令牌 · CAS 执行</text>
+    <text x="396" y="802" font-size="9.2" fill="#7a8496">确认只传 actionNo，参数全来自快照</text>
+  </g>
+
+  <!-- 用户确认 / 表单 -->
+  <g filter="url(#soft)">
+    <rect x="44" y="712" width="230" height="96" rx="10" fill="#fff6f4" stroke="#d9534f" stroke-width="1.6"/>
+    <circle cx="62" cy="736" r="4.5" fill="#d9534f"/>
+    <text x="76" y="741" font-size="12" font-weight="700" fill="#9f2f2b">确认动作卡 / 提交表单</text>
+    <text x="60" y="768" font-size="9.8" fill="#334155">确认只传 actionNo</text>
+    <text x="60" y="786" font-size="9.8" fill="#334155">表单填写后随下一轮回传</text>
+    <text x="60" y="802" font-size="9.2" fill="#7a8496">去支付 / 刷新历史</text>
+  </g>
+
+  <!-- 执行写操作 -->
+  <g filter="url(#soft)">
+    <rect x="380" y="828" width="300" height="96" rx="10" fill="#fff6f4" stroke="#d9534f" stroke-width="1.6"/>
+    <circle cx="398" cy="852" r="4.5" fill="#d9534f"/>
+    <text x="412" y="857" font-size="11.8" font-weight="700" fill="#9f2f2b">按快照执行写操作</text>
+    <text x="396" y="882" font-size="9.8" fill="#334155">下单 / 退款 / 催发货 / 催退款</text>
+    <text x="396" y="900" font-size="9.8" fill="#334155">复用订单、库存、售后状态机</text>
+    <text x="396" y="917" font-size="9.2" fill="#7a8496">成功写 result_json；失败置 FAILED</text>
+  </g>
+
+  <!-- agent 回写 -->
+  <g filter="url(#soft)">
+    <rect x="796" y="840" width="200" height="76" rx="10" fill="#fff6f4" stroke="#d9534f" stroke-width="1.5"/>
+    <circle cx="814" cy="862" r="4.5" fill="#d9534f"/>
+    <text x="828" y="867" font-size="10.8" font-weight="700" fill="#9f2f2b">agent 写 assistant 历史</text>
+    <text x="810" y="892" font-size="9.6" fill="#334155">订单摘要，不写易变状态</text>
+    <text x="810" y="908" font-size="9.2" fill="#7a8496">前端刷新后可见</text>
+  </g>
+
+  <!-- 数据飞轮 -->
+  <g>
+    <rect x="780" y="940" width="996" height="170" rx="12" fill="#faf9ff" stroke="#6a4fd8" stroke-width="1.4" stroke-dasharray="7 5"/>
+    <text x="800" y="968" font-size="14" font-weight="700" fill="#4c3a9e">数据飞轮 · 知识缺口闭环</text>
+    <text x="1755" y="968" text-anchor="end" font-size="9.6" fill="#7a8496">未命中 / 仅联网答案 → 草稿 → 人工核实 → 发布；注入尝试不计</text>
+
+    <rect x="800" y="990" width="174" height="80" rx="9" fill="#ffffff" stroke="#c9bdf2" stroke-width="1.2"/>
+    <text x="814" y="1013" font-size="12" font-weight="700" fill="#4c3a9e">运行记录</text>
+    <text x="814" y="1034" font-size="9.6" fill="#334155">query_runs</text>
+    <text x="814" y="1052" font-size="9.2" fill="#5b6577">no_match / web_only</text>
+
+    <rect x="992" y="990" width="174" height="80" rx="9" fill="#ffffff" stroke="#c9bdf2" stroke-width="1.2"/>
+    <text x="1006" y="1013" font-size="12" font-weight="700" fill="#4c3a9e">聚合 · 聚类</text>
+    <text x="1006" y="1034" font-size="9.6" fill="#334155">归一化去重</text>
+    <text x="1006" y="1052" font-size="9.2" fill="#5b6577">相似聚类 · 周报</text>
+
+    <rect x="1184" y="990" width="174" height="80" rx="9" fill="#ffffff" stroke="#c9bdf2" stroke-width="1.2"/>
+    <text x="1198" y="1013" font-size="12" font-weight="700" fill="#4c3a9e">FAQ 草稿</text>
+    <text x="1198" y="1034" font-size="9.6" fill="#334155">强制待人工核实</text>
+    <text x="1198" y="1052" font-size="9.2" fill="#5b6577">可导入 Markdown</text>
+
+    <rect x="1376" y="990" width="174" height="80" rx="9" fill="#ffffff" stroke="#c9bdf2" stroke-width="1.2"/>
+    <text x="1390" y="1013" font-size="12" font-weight="700" fill="#4c3a9e">人工审核 · 发布</text>
+    <text x="1390" y="1034" font-size="9.6" fill="#334155">管理端代理</text>
+    <text x="1390" y="1052" font-size="9.2" fill="#5b6577">/admin/knowledge-gaps</text>
+
+    <rect x="1568" y="990" width="174" height="80" rx="9" fill="#f2fbf6" stroke="#1f9d6a" stroke-width="1.5"/>
+    <text x="1582" y="1013" font-size="12" font-weight="700" fill="#145c42">导入图</text>
+    <text x="1582" y="1034" font-size="9.6" fill="#334155">解析 → 切分</text>
+    <text x="1582" y="1052" font-size="9.2" fill="#5b6577">向量化 → Milvus</text>
+
+    <text x="1280" y="1094" text-anchor="middle" font-size="9.8" fill="#1f9d6a">发布后复用同一条导入链路写回 Milvus，下次检索直接命中</text>
+  </g>
+
+  <!-- 缺口入口：补画在飞轮容器之上，保证箭头可见 -->
+  <path d="M792,934 V1030 H800" fill="none" stroke="#e07a35" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#m-orange)"/>
+
+  <!-- 图例 -->
+  <g font-size="10.5" fill="#5b6577">
+    <line x1="44" y1="1142" x2="74" y2="1142" stroke="#3b6fd6" stroke-width="2"/>
+    <text x="80" y="1146">请求 / 回复主路径</text>
+    <line x1="250" y1="1142" x2="280" y2="1142" stroke="#6a4fd8" stroke-width="2"/>
+    <text x="286" y="1146">Agent 协同与工具回调</text>
+    <line x1="500" y1="1142" x2="530" y2="1142" stroke="#1f9d6a" stroke-width="2"/>
+    <text x="536" y="1146">成功完成 / 知识写回</text>
+    <line x1="740" y1="1142" x2="770" y2="1142" stroke="#e07a35" stroke-width="2" stroke-dasharray="5 4"/>
+    <text x="776" y="1146">证据不足 / 拒答 / 进飞轮</text>
+    <line x1="1010" y1="1142" x2="1040" y2="1142" stroke="#d9534f" stroke-width="2"/>
+    <text x="1046" y="1146">写操作确认回路</text>
+    <line x1="1230" y1="1142" x2="1260" y2="1142" stroke="#9aa3b2" stroke-width="2" stroke-dasharray="5 4"/>
+    <text x="1266" y="1146">停止 / 记录（次要）</text>
+  </g>
+</svg>
