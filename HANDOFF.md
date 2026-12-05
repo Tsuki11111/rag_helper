@@ -5223,6 +5223,8 @@ upstream，调用方不再跟着改。
 
 **验证**：`http://127.0.0.1:9090/internal/agent/profile` 返回 Java 的票据校验 JSON（401），
 说明 nginx 的 `/internal` 路由与后端链路正常；9090 `/api/health` 200。
+端到端（2026-12-05）：经 9090 `POST /api/agent/converse` 问「推荐一款打印机，预算一千以内」，
+SSE 200、final 631 字 + 4 张商品卡（奔图 P3030 / P3000、联想 LJ2268 / Z2），无兜底话术。
 
 ## 4. 已知陷阱（踩过的坑，务必注意）
 
