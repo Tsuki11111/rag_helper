@@ -1,8 +1,8 @@
-"""手工联调脚本：原 app/agent/tools/product_kb/application/nodes/node_search_embedding.py 的 __main__ 自测块（2026-12-05 D46 迁出）。
+"""手工联调脚本：原 app/agent/tools/product_kb/nodes/node_search_embedding.py 的 __main__ 自测块（2026-12-05 D46 迁出）。
 
 不参与 pytest / CI；需要真实依赖时按需手动运行。
 """
-import app.agent.tools.product_kb.application.nodes.node_search_embedding as _mod
+import app.agent.tools.product_kb.nodes.node_search_embedding as _mod
 
 globals().update({k: v for k, v in vars(_mod).items() if not k.startswith("__")})
 
@@ -12,7 +12,7 @@ globals().update({k: v for k, v in vars(_mod).items() if not k.startswith("__")}
 
 前置：Milvus 已启动，kb_chunks 中已有数据
 """
-from app.agent.tools.product_kb.domain.state import create_query_default_state
+from app.agent.tools.product_kb.state import create_query_default_state
 from app.utils.task_utils import clear_task
 
 cases = [

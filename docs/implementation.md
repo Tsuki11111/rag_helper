@@ -570,7 +570,7 @@ node_item_name_confirm
                          └─ 不足但达上限/预算不够 → node_answer_output（第一轮证据）
 ```
 
-实现见 [main_graph.py](../app/agent/tools/product_kb/application/graph.py)。
+实现见 [main_graph.py](../app/agent/tools/product_kb/graph.py)。
 
 #### 4.1.1 节点职责速查
 
@@ -590,7 +590,7 @@ node_item_name_confirm
 | `node_query_rewrite` | judge 结果 | `retrieval_query` | 受约束改写检索词 |
 | `node_answer_output` | `reranked_docs` | `answer` / `images` | 生成 + 配图 + 输出护栏 |
 
-`QueryGraphState`（[state.py](../app/agent/tools/product_kb/domain/state.py)）三类字段：
+`QueryGraphState`（[state.py](../app/agent/tools/product_kb/state.py)）三类字段：
 
 1. **输入/输出适配**：`messages`（`search_product_kb` 包装层传入的一条 `HumanMessage`）、`original_query`；
 2. **检索中间产物**：五路各自的 chunks、`hyde_doc`、`rrf_chunks`、`reranked_docs`；
@@ -635,7 +635,7 @@ node_item_name_confirm
      能否覆盖原话解析 —— 只在「原话没锁到型号（部件/模糊/无命中）」且「改写给出
      显式型号命中」时才采信，日志记 `原话无法锁定产品…改用改写结果的显式型号`。
      原话已经是型号命中就一律保留原话（用户说的产品不能被模型改写出的产品替换）。
-3. **产品目录解析**：`app/agent/tools/product_kb/application/product_resolver.py`
+3. **产品目录解析**：`app/agent/tools/product_kb/product_resolver.py`
    从 `kb_item_names` 载入 7 条目录，合并 `data/product_catalog.json` 的
    别名/型号/品类/规格/部件映射，内存 BM25 + 规则：
    - 部件/耗材（`烫金膜盒`）→ 产品族 + 可选规格；
@@ -1016,7 +1016,7 @@ PatchToolCalls / UnsupportedContent）；主 agent 只保留业务需要的 19 �
    回复 + images + trace 存 `chat_message`、**首次作答写答案锚点（SETNX，
    后续轮次只读不覆盖）**、发 final 事件，**之后再**写 `query_runs`（先保证用户
    拿到回复，落库失败不阻塞事件）、
-   返回 `TURN_RESULT_FIELDS` 固定键集（`app/agent/runtime/events.py::build_turn_result`）：
+   返回 `TURN_RESULT_FIELDS` 固定键集（`app/agent/common/events.py::build_turn_result`）：
    run_id / reply / outcome / error / usage_text / usage / images / products / forms /
    web_only / sub_outcomes / grounding。子图派发过、且全部判 `no_match` 时，顶层
    `outcome` 提升为 `no_match`（知识缺口报表口径，2026-12-04 决策）。
@@ -1259,9 +1259,9 @@ refund_reason（选项由 Java 售后字典补全 → 提交生成带原因草�
   （对账、存档、final、`query_runs`）。
 - **流式增量**：`app/agent/runtime/stream_buffer.py::DeltaBuffer` 按消息 id 缓冲，工具轮次整条丢弃，
   流结束只返回最终回答片段；`stream_consumer.consume_stream` 不再维护 5 个散落标志。
-- **终态事件**：`app/agent/runtime/events.py::build_final_event` 统一 `text/images/products/forms/web_only`，
+- **终态事件**：`app/agent/common/events.py::build_final_event` 统一 `text/images/products/forms/web_only`，
   HTTP SSE 与 gRPC 共用，HTTP 侧补齐 `products`。
-- **工具错误**：`app/agent/runtime/tool_errors.py::ToolError` 携带 `kind`，`failure_kind` 兼容旧中文前缀；
+- **工具错误**：`app/agent/common/tool_errors.py::ToolError` 携带 `kind`，`failure_kind` 兼容旧中文前缀；
   订单客户端异常返回 `internal` 并记录堆栈，不再把编程错误伪装成「平台暂时不可用」。
 - **服务拆分**：`/eval/*` 移到 `app/agent/api/eval_service.py`（`APIRouter(prefix="/eval")`），
   `query_service` 只负责登录、问答、SSE、历史与健康检查。
@@ -1306,7 +1306,7 @@ refund_reason（选项由 Java 售后字典补全 → 提交生成带原因草�
   `UserProfileMapper` 只统计已支付订单（净额减退款）、足迹、收藏、可见评价；
   `UserProfileServiceImpl` 输出 `UserProfileView`，Redis key
   `its-my-go:agent:profile:{userId}`、TTL 30 分钟，缓存异常回退实时查询。
-- **导购工具**：`app/agent/tools/product_guide/infrastructure/profile_tools.py::get_user_profile()` 调内部接口，
+- **导购工具**：`app/agent/tools/product_guide/profile_tools.py::get_user_profile()` 调内部接口，
   格式化为订单数、常买品类/品牌、价格带、近期浏览/收藏品类、评价均分；冷启动、
   接口异常均返回可继续推荐的降级文本，并提醒模型不要向用户复述累计消费金额或订单明细。
 - **接线（2026-12-05 更新）**：`get_user_profile` 与其余导购工具一起挂主 agent
@@ -2300,11 +2300,11 @@ Ragas/DeepEval 属于「离线指标库」，当前 gold 集与断言还没到�
 | 执行流中文标签 | [app/agent/runtime/trace_labels.py](../app/agent/runtime/trace_labels.py) |
 | 共享 Java / 政策客户端 | [app/clients/its_mygo_client.py](../app/clients/its_mygo_client.py) / [policy_repository.py](../app/clients/policy_repository.py) |
 | 主 agent 提示词 | [prompts/main_agent.prompt](../prompts/main_agent.prompt) |
-| 检索图拓扑 | [app/agent/tools/product_kb/application/graph.py](../app/agent/tools/product_kb/application/graph.py) |
-| 检索图状态 | [app/agent/tools/product_kb/domain/state.py](../app/agent/tools/product_kb/domain/state.py) |
-| 检索节点 | [app/agent/tools/product_kb/application/nodes/](../app/agent/tools/product_kb/application/nodes/) |
-| 结局映射 | [app/agent/tools/product_kb/domain/outcome.py](../app/agent/tools/product_kb/domain/outcome.py) |
-| 检索循环 | [node_retrieval_gate.py](../app/agent/tools/product_kb/application/nodes/node_retrieval_gate.py) / [node_query_rewrite.py](../app/agent/tools/product_kb/application/nodes/node_query_rewrite.py) |
+| 检索图拓扑 | [app/agent/tools/product_kb/graph.py](../app/agent/tools/product_kb/graph.py) |
+| 检索图状态 | [app/agent/tools/product_kb/state.py](../app/agent/tools/product_kb/state.py) |
+| 检索节点 | [app/agent/tools/product_kb/nodes/](../app/agent/tools/product_kb/nodes/) |
+| 结局映射 | [app/agent/tools/product_kb/outcome.py](../app/agent/tools/product_kb/outcome.py) |
+| 检索循环 | [node_retrieval_gate.py](../app/agent/tools/product_kb/nodes/node_retrieval_gate.py) / [node_query_rewrite.py](../app/agent/tools/product_kb/nodes/node_query_rewrite.py) |
 | 导入图拓扑 | [app/importing/graph.py](../app/importing/graph.py) |
 | 导入节点 | [app/importing/nodes/](../app/importing/nodes/) |
 | 图片价值过滤 | [image_filter_utils.py](../app/utils/image_filter_utils.py) |

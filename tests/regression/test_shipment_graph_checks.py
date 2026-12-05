@@ -1,18 +1,18 @@
-"""app.agent.tools.order.application.graphs.shipment 回归用例（从生产模块迁出，2026-12-05 D46）。
+"""app.agent.tools.order.graphs.shipment 回归用例（从生产模块迁出，2026-12-05 D46）。
 
 保留原 `_check_*` 的事故注释与「空列表 = 通过」契约；pytest 只负责收集与跳过。
 """
 import pytest
 
-import app.agent.tools.order.application.graphs.shipment as _mod
+import app.agent.tools.order.graphs.shipment as _mod
 
 globals().update({k: v for k, v in vars(_mod).items() if not k.startswith("__")})
 
 
 def _check_urge_shipment_graph() -> list:
     """催发货执行图：调发送工具、成功/失败文案、只写一条 assistant。"""
-    import app.agent.tools.order.application.nodes.node_save_reply as save_node
-    import app.agent.tools.order.application.nodes.node_send_merchant_message as send_node
+    import app.agent.tools.order.nodes.node_save_reply as save_node
+    import app.agent.tools.order.nodes.node_send_merchant_message as send_node
 
     problems = []
     saved = []

@@ -1,18 +1,18 @@
-"""app.agent.tools.order.api.query 回归用例（从生产模块迁出，2026-12-05 D46）。
+"""app.agent.tools.order.query 回归用例（从生产模块迁出，2026-12-05 D46）。
 
 保留原 `_check_*` 的事故注释与「空列表 = 通过」契约；pytest 只负责收集与跳过。
 """
 import httpx
 import pytest
 
-import app.agent.tools.order.api.query as _mod
+import app.agent.tools.order.query as _mod
 
 globals().update({k: v for k, v in vars(_mod).items() if not k.startswith("__")})
 
 
 def _check_order_service_tools() -> list:
     """订单查询工具：无票据不发请求、有票据带对头/体、返回格式化、异常降级。"""
-    from app.agent.runtime.tool_context import reset_tool_context, set_tool_context
+    from app.core.tool_context import reset_tool_context, set_tool_context
 
     problems = []
     real_post = httpx.post

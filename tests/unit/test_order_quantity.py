@@ -1,7 +1,7 @@
 """下单数量：显式 0/负数/超过上限必须拒绝，不能静默改成 1。"""
 import pytest
 
-from app.agent.tools.order.application.order_action_service import (
+from app.agent.tools.order.order_action_service import (
     OrderActionService,
 )
 

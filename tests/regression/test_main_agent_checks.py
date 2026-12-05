@@ -621,7 +621,7 @@ def _check_web_toggle_wired() -> list:
 
     class _FakeAgent:
         def stream(self, input_, stream_mode=None, subgraphs=None, **kwargs):
-            captured["ctx_flag"] = _ENABLE_WEB_SEARCH.get()
+            captured["ctx_flag"] = web_search_enabled()
             _rag_task({"messages": [HumanMessage(content="打桩任务")]})
             yield ((), "updates", {"model": {"messages": [AIMessage(content="回复")]}})
             yield ((), "values", {"messages": [HumanMessage(content="问题"),
@@ -813,7 +813,7 @@ def _check_tone_guide_wired() -> list:
 
 def _check_rag_task_outcome_shape() -> list:
     """
-    离线自测：`_rag_task` 写进 `_SUB_OUTCOMES` 的结局字段（16 键口径）
+    离线自测：`_rag_task` 写进 context 收集器的结局字段（16 键口径）
 
     打桩子图返回一份「富」final：三条本地（含重复 chunk_id）+ 一条联网的
     reranked_docs、带重复项的 evidence_docs、检索循环元数据。守四件事：
@@ -882,14 +882,16 @@ def _check_rag_task_outcome_shape() -> list:
     _ma.get_retrieval_app = lambda: _FakeRetrievalApp()
     try:
         for capture in (False, True):
-            bucket: list = []
-            tok_out = _SUB_OUTCOMES.set(bucket)
-            tok_cap = _CAPTURE_EVIDENCE.set(capture)
+            collectors = open_collectors()
+            turn_tokens = open_turn_context(
+                enable_web_search=True, user_question="",
+                history_product={}, prior_answer="", capture_evidence=capture)
             try:
                 out = _rag_task({"messages": [HumanMessage(content="烫金膜盒怎么装")]})
             finally:
-                _SUB_OUTCOMES.reset(tok_out)
-                _CAPTURE_EVIDENCE.reset(tok_cap)
+                close_turn_context(turn_tokens)
+                close_collectors(collectors)
+            bucket = collectors.sub_outcomes
             if not out.get("messages"):
                 problems.append("_rag_task 没有返回 messages")
             if len(bucket) != 1:
@@ -930,14 +932,16 @@ def _check_rag_task_outcome_shape() -> list:
             "retrieval_round": 1,
             "retrieval_history": [{"query": "第一轮"}],
         }
-        bucket = []
-        tok_out = _SUB_OUTCOMES.set(bucket)
-        tok_cap = _CAPTURE_EVIDENCE.set(False)
+        collectors = open_collectors()
+        turn_tokens = open_turn_context(
+            enable_web_search=True, user_question="",
+            history_product={}, prior_answer="", capture_evidence=False)
         try:
             _rag_task({"messages": [HumanMessage(content="烫金膜盒怎么装")]})
         finally:
-            _SUB_OUTCOMES.reset(tok_out)
-            _CAPTURE_EVIDENCE.reset(tok_cap)
+            close_turn_context(turn_tokens)
+            close_collectors(collectors)
+        bucket = collectors.sub_outcomes
         if len(bucket) != 1:
             problems.append(f"单轮用例收集器应恰好 1 条，实为 {len(bucket)} 条")
         else:
@@ -1050,7 +1054,7 @@ def _check_turn_result_branches() -> list:
 
     :return: 问题描述列表，空表示通过
     """
-    from app.agent.runtime.events import TURN_RESULT_FIELDS
+    from app.agent.common.events import TURN_RESULT_FIELDS
     from app.core.usage_tracker import UsageAccumulator
 
     problems = []

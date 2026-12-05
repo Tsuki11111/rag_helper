@@ -18,7 +18,7 @@ from starlette.middleware.cors import CORSMiddleware
 
 from app.agent.runtime.main_agent import run_main_agent
 from app.agent.api.eval_service import router as eval_router
-from app.agent.runtime.events import build_final_event
+from app.agent.common.events import build_final_event
 from app.conf.minio_config import normalize_image_url
 from app.clients.mongo_history_clients import (
     clear_history,

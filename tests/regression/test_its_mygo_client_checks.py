@@ -11,7 +11,7 @@ globals().update({k: v for k, v in vars(_mod).items() if not k.startswith("__")}
 
 def _check_tool_failure_policy() -> list:
     """失败分类与重试策略：只读有限重试、写操作不重试、业务错误不重试、401 不重试。"""
-    from app.agent.runtime.tool_context import reset_tool_context, set_tool_context
+    from app.core.tool_context import reset_tool_context, set_tool_context
 
     problems = []
     real_post, real_get, real_sleep = httpx.post, httpx.get, time.sleep

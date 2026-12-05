@@ -22,11 +22,24 @@ import sys
 import time
 import uuid
 from dataclasses import dataclass, field
-from contextvars import ContextVar
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain.agents import create_agent
 
+from app.agent.context import (
+    add_sub_images,
+    add_sub_outcome,
+    capture_evidence_enabled,
+    close_collectors,
+    close_turn_context,
+    current_history_product,
+    current_prior_answer,
+    current_user_question,
+    merge_forms,
+    open_collectors,
+    open_turn_context,
+    web_search_enabled,
+)
 from app.clients.redis_clients import (
     REDIS_DOWN_ERRORS,
     TaskStoreUnavailable,
@@ -34,30 +47,22 @@ from app.clients.redis_clients import (
     note_store_failure,
 )
 from app.agent.runtime.forms import (
-    current_forms,
     dispatch_form_result,
-    merge_forms,
     request_address_edit_form,
     request_refund_reason_form,
-    reset_forms,
-    reset_forms_token,
 )
 from app.conf.minio_config import normalize_image_url
-from app.agent.tools.order.application.graphs.shipment import run_urge_shipment
-from app.agent.tools.order.application.graphs.refund import run_urge_refund
-from app.agent.tools.order.application.graphs.order_confirmed import (
+from app.agent.tools.order.graphs.shipment import run_urge_shipment
+from app.agent.tools.order.graphs.refund import run_urge_refund
+from app.agent.tools.order.graphs.order_confirmed import (
     run_order_confirmed,
 )
-from app.agent.tools.order.api.tools import ORDER_TOOLS
-from app.agent.tools.policy.api.tools import search_platform_policy
-from app.agent.tools.product_guide.api.tools import PRODUCT_GUIDE_TOOLS
+from app.agent.tools.order.tools import ORDER_TOOLS
+from app.agent.tools.policy.tools import search_platform_policy
+from app.agent.tools.product_guide.tools import PRODUCT_GUIDE_TOOLS
 from app.agent.tools.report import get_consumption_report
 from app.agent.tools.tone_faq import search_tone_faq
-from app.agent.tools.product_guide.infrastructure.card_sink import (
-    reset_product_cards,
-    set_product_cards,
-)
-from app.agent.runtime.events import build_turn_result
+from app.agent.common.events import build_turn_result
 from app.agent.runtime.grounding import ground_reply
 from app.agent.runtime.answer_reconcile import (
     _merge_products,
@@ -74,7 +79,7 @@ from app.agent.runtime.trace_labels import (
     TRACE_MAIN_AGENT as _TRACE_MAIN_AGENT,
     TRACE_TOOL_LABELS as _TRACE_TOOL_LABELS,
 )
-from app.agent.runtime.tool_context import reset_tool_context, set_tool_context
+from app.core.tool_context import reset_tool_context, set_tool_context
 from app.core import stage_timing
 from app.clients.mongo_history_clients import (
     ensure_session_owner,
@@ -92,13 +97,13 @@ from app.core.logger import logger
 from app.core.request_context import bind_context, raw_context, reset_context
 from app.core.usage_tracker import usage_context
 from app.lm.lm_utils import get_llm_client
-from app.agent.tools.product_kb.application.graph import get_retrieval_app
-from app.agent.tools.product_kb.application.product_resolver import resolve_product
-from app.agent.tools.product_kb.domain.outcome import (
+from app.agent.tools.product_kb.graph import get_retrieval_app
+from app.agent.tools.product_kb.product_resolver import resolve_product
+from app.agent.tools.product_kb.outcome import (
     clarify_fallback_text,
     judge_outcome,
 )
-from app.agent.tools.product_kb.domain.state import from_messages
+from app.agent.tools.product_kb.state import from_messages
 from app.utils.task_utils import (
     clear_active_run,
     clear_task,
@@ -224,9 +229,9 @@ def _invoke_rag_subgraph(state_in: dict, sid: str) -> tuple:
 def _build_sub_outcome(final: dict, *, question: str, sid: str, sub_usage: dict,
                        stage_ms: dict, capture: bool) -> dict:
     """
-    把一次检索子图的产出整理成 `_SUB_OUTCOMES` 的一条结局（纯函数，16 键）
+    把一次检索子图的产出整理成 `context.collectors` 的一条结局（纯函数，16 键）
 
-    `capture` 由调用方从 `_CAPTURE_EVIDENCE` 读好传入，本函数不碰 ContextVar，
+    `capture` 由调用方从 `capture_evidence_enabled()` 读好传入，本函数不碰 ContextVar，
     这样用一份 state 就能离线断言。返回值由 `_finalize_turn` 汇总进 query_runs：
     - `outcome` / `web_only`：结局口径与「纯联网」信号
     - `topk_*` / `retrieval_*`：检索指标与循环指标（重试触发率 / 恢复率）
@@ -307,10 +312,10 @@ def _rag_task(payload: dict) -> dict:
     state_in = from_messages(payload.get("messages") or [],
                              session_id=f"rag_sub_{uuid.uuid4().hex[:8]}",
                              is_stream=False,
-                             enable_web_search=_ENABLE_WEB_SEARCH.get(),
-                             user_question=_USER_QUESTION.get(),
-                             history_product=_HISTORY_PRODUCT.get() or {},
-                             prior_answer=_PRIOR_ANSWER.get())
+                             enable_web_search=web_search_enabled(),
+                             user_question=current_user_question(),
+                             history_product=current_history_product(),
+                             prior_answer=current_prior_answer())
     sid, question = state_in["session_id"], state_in["original_query"]
     logger.info(f"[{NODE_NAME}] [rag_task] 收到任务：{question[:60]!r}")
 
@@ -323,17 +328,13 @@ def _rag_task(payload: dict) -> dict:
         # 检索循环字段（2026-10-20）用于量「重试触发率 / 恢复率」，不参与结局判定。
         # reranked_docs 是 retrieval_gate 最终选中的 Top-K（检索指标口径）；生成侧
         # 可能另补同章节证据，放在 evidence_docs，只用于 judge 证据采集。
-        collector = _SUB_OUTCOMES.get()
-        if collector is not None:
-            collector.append(_build_sub_outcome(
-                final, question=question, sid=sid, sub_usage=sub_usage,
-                stage_ms=stage_ms, capture=bool(_CAPTURE_EVIDENCE.get())))
+        add_sub_outcome(_build_sub_outcome(
+            final, question=question, sid=sid, sub_usage=sub_usage,
+            stage_ms=stage_ms, capture=capture_evidence_enabled()))
         # 结构化配图（含图注）交给收集器，随 final 事件与存档下发（M5）。
         # 不再以「[配图 N 张：url…]」文本附在答案尾部 —— 那种写法会逼主 agent
         # 把裸 URL 抄进回复，图注也在路上丢了；白名单过滤在上游 RAG 侧已完成
-        bucket = _SUB_IMAGES.get()
-        if bucket is not None:
-            bucket.extend(final.get("images") or [])
+        add_sub_images(final.get("images") or [])
         text = (final.get("answer") or "").strip()
         if not text and final.get("need_confirm"):
             # 没锁定产品：把候选交给主 agent，由它用对话向用户澄清（无状态化后 RAG 不再自己问）
@@ -416,33 +417,8 @@ def build_main_agent():
 # 一轮询问的骨架：会话读写、输入护栏、整轮归因与预算、事件流、运行记录 ——
 # 平台 infra 的挂点都在这一层（见 evolution-plan §7「平台上移」对照）。
 
-# 子图结局收集器（ContextVar）：run_main_agent 开一轮前置空 list，_rag_task 跑完子图后
-# 往里 append —— 运行记录据此透传「知识盲区」等信号（M4-T3）。用可变 list：
-# LangGraph copy_context() 到子线程后引用的是同一个对象，append 依然可见
-_SUB_OUTCOMES: ContextVar = ContextVar("sub_outcomes", default=None)
-
-# 结构化配图收集器（ContextVar）：_rag_task 把子图回传的配图（含图注）放进来，
-# run_main_agent 收尾时合并去重、随 final 事件与会话存档下发（M5）。与 _SUB_OUTCOMES 同款
-_SUB_IMAGES: ContextVar = ContextVar("sub_images", default=None)
-
-# 联网开关（ContextVar）：/query 的 `enable_web_search` 随本轮透传给 RAG 工具。
-# **必须走 ContextVar**：RAG 工具在模型工具循环里被调起，参数不在调用栈上
-# （M4-T3 迁移时这个开关曾静默断线 —— 前端在传、接口在收、没人读，M5 修复）
-_ENABLE_WEB_SEARCH: ContextVar = ContextVar("enable_web_search", default=True)
-
-# 用户原话（ContextVar）：子图收到的任务文本是主 agent 生成的，措辞每轮可能不同；
-# 检索缓存要按用户实际问法命中，所以单独透传一份原话（见 node_rerank 的缓存键）
-_USER_QUESTION: ContextVar = ContextVar("user_question", default="")
-
-# 上一轮的真实产品主体（ContextVar）：主 agent 从 chat_message 历史里用
-# product_resolver 解析，**不采信工具 query 里的自然语言推断**。RAG 工具用它补续问主体，
-# 纯中文产品名也能覆盖（工具 query 的型号正则覆盖不到）。
-_HISTORY_PRODUCT: ContextVar = ContextVar("history_product", default=None)
-
-# 同一问题的首次回答（ContextVar）：重复提问时透传给子图做一致性参考。
-# **只写一次、永远指向第一次回答**，不随轮次滚动 —— 滚动传上一次的答案会形成
-# 「传话游戏」，多轮后越漂越远。锚点只用来核对口径，证据变了仍以新证据为准。
-_PRIOR_ANSWER: ContextVar = ContextVar("prior_answer", default="")
+# 本轮上下文（联网开关 / 原话 / 历史主体 / 上一轮答案 / 子图产物 / 配图 / 表单）
+# 统一在 `app/agent/context/` 里用 open/close 管理，这里不再直接持有 ContextVar。
 
 # 答案锚点（Redis）：key = 会话 + 规范化后的原问题，SETNX 写入，TTL 24 小时。
 # Redis 不可用时静默降级 —— 少一个一致性提示，不影响作答。
@@ -489,10 +465,6 @@ def _save_prior_answer(session_id: str, message: str, answer: str) -> None:
         note_store_failure(e)
     except Exception as e:
         logger.warning(f"[{NODE_NAME}] 答案锚点写入失败：{e}")
-
-# 评测证据采集（ContextVar）：只有 eval_judge 回放时打开；生产默认关闭，
-# 避免每轮把切片正文放进返回值/运行记录。topk_* 无论开关都会聚合。
-_CAPTURE_EVIDENCE: ContextVar = ContextVar("capture_evidence", default=False)
 
 _agent_cache = None
 
@@ -729,23 +701,18 @@ def _execute_turn(ctx: _TurnContext, messages: list, t0: float) -> dict:
     reply, error_msg, outcome = "", "", "answered"
     fact_ledger = [{"tool": "user", "content": ctx.message or ""}]
     grounding_meta: dict = {}
-    sub_outcomes: list = []
-    sub_images: list = []
-    sub_products: list = []
     collected_forms: list = []   # 本轮下发的表单：必须在 finally 复位收集器**之前**取走
+    collectors = open_collectors()
+    turn_tokens = open_turn_context(
+        enable_web_search=ctx.enable_web_search,
+        user_question=ctx.message or "",
+        # 上一轮产品主体：从真实会话历史解析，供续问补主体（纯中文名也覆盖）
+        history_product=_find_history_product(messages),
+        # 重复提问：取同一会话内该问题的**首次**回答做一致性参考（没有则为空）
+        prior_answer=_load_prior_answer(ctx.session_id, ctx.message or ""),
+        capture_evidence=ctx.capture_evidence,
+    )
     tool_token = set_tool_context(ctx.tool_ticket, ctx.user_id)
-    product_token = set_product_cards(sub_products)
-    token = _SUB_OUTCOMES.set(sub_outcomes)
-    img_token = _SUB_IMAGES.set(sub_images)
-    ws_token = _ENABLE_WEB_SEARCH.set(bool(ctx.enable_web_search))
-    uq_token = _USER_QUESTION.set(ctx.message or "")
-    # 上一轮产品主体：从真实会话历史解析，供续问补主体（纯中文名也覆盖）
-    hp_token = _HISTORY_PRODUCT.set(_find_history_product(messages))
-    # 重复提问：取同一会话内该问题的**首次**回答做一致性参考（没有则为空）
-    pa_token = _PRIOR_ANSWER.set(_load_prior_answer(ctx.session_id, ctx.message or ""))
-    cap_token = _CAPTURE_EVIDENCE.set(bool(ctx.capture_evidence))
-    # 会话内表单收集器：本轮主 agent 可能下发一张表单（最多 1 张）
-    form_token = reset_forms()
     set_active_run(ctx.session_id, ctx.run_id)
     try:
         with usage_context(trace_id=ctx.run_id, session_id=ctx.session_id,
@@ -778,7 +745,7 @@ def _execute_turn(ctx: _TurnContext, messages: list, t0: float) -> dict:
                             f"{type(e).__name__}: {e}")
                         grounding_meta = {"error": f"{type(e).__name__}: {e}"}
                 # 表单收集器在这里取走（下面 finally 会复位 ContextVar，复位后就读不到了）
-                collected_forms = merge_forms(current_forms())
+                collected_forms = merge_forms(collectors.forms)
             except _PausedByUser:
                 outcome = "paused"
                 logger.info(f"[{NODE_NAME}] 本轮被用户暂停（run={ctx.run_id}）")
@@ -790,19 +757,12 @@ def _execute_turn(ctx: _TurnContext, messages: list, t0: float) -> dict:
     finally:
         clear_active_run(ctx.session_id, ctx.run_id)
         reset_tool_context(tool_token)
-        reset_product_cards(product_token)
-        _SUB_OUTCOMES.reset(token)
-        _SUB_IMAGES.reset(img_token)
-        _ENABLE_WEB_SEARCH.reset(ws_token)
-        _USER_QUESTION.reset(uq_token)
-        _HISTORY_PRODUCT.reset(hp_token)
-        _PRIOR_ANSWER.reset(pa_token)
-        _CAPTURE_EVIDENCE.reset(cap_token)
-        reset_forms_token(form_token)
+        close_turn_context(turn_tokens)
+        close_collectors(collectors)
     return {"reply": reply, "outcome": outcome, "error_msg": error_msg,
-            "forms": collected_forms, "sub_outcomes": sub_outcomes,
-            "sub_images": sub_images, "sub_products": sub_products, "acc": acc,
-            "grounding": grounding_meta}
+            "forms": collected_forms, "sub_outcomes": collectors.sub_outcomes,
+            "sub_images": collectors.sub_images, "sub_products": collectors.product_cards,
+            "acc": acc, "grounding": grounding_meta}
 
 
 def _finalize_turn(ctx: _TurnContext, turn: dict) -> dict:
@@ -928,7 +888,7 @@ def run_main_agent(session_id: str, message: str, on_event=None,
     :param run_id: 可选注入（不传则生成）——HTTP 层要先把 run_id 返回给前端做暂停令牌，
       注入进来保证「暂停令牌 = 日志 trace = 本轮登记」三者同 id
     :param enable_web_search: 联网搜索是否参与本轮（前端「联网」开关；
-      经 ContextVar 透传给 RAG 子图，见 `_ENABLE_WEB_SEARCH`）
+      经 ContextVar 透传给 RAG 子图，见 `app/agent/context/turn.py` 的联网开关）
     :param capture_evidence: 是否让 RAG 子图把最终证据正文带回来（eval_judge 用）。
       生产默认 False；topk 统计不受影响
     :param tool_ticket: Java 在本次 Converse 里签发的工具票据（gRPC metadata

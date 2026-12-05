@@ -1,5 +1,5 @@
 """商品导购工具（主 Agent 直连）。"""
-from app.agent.tools.product_guide.api.tools import (
+from app.agent.tools.product_guide.tools import (
     PRODUCT_GUIDE_TOOLS,
     get_user_profile,
     list_categories,

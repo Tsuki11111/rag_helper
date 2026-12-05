@@ -116,7 +116,7 @@ entrypoints → agent / importing / eval → clients / conf / lm / core / utils
   `app/core/logger.py`（引导期）、`app/utils/path_util.py`（找项目根）、
   CLI/自测入口（`mongo_user_clients` ensure、`grpc_client` ticket、Neo4j 自测）。
 - 日志统一 `app/core/logger.py`；生产路径不直接 `print`。
-- 工具错误使用 `app/agent/runtime/tool_errors.py` 的 `ToolError`，API 边界统一转用户文案。
+- 工具错误使用 `app/agent/common/tool_errors.py` 的 `ToolError`，API 边界统一转用户文案。
 
 ## 7. 已完成的治理（2026-11-22，持续更新）
 

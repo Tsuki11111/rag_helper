@@ -1,7 +1,7 @@
 """final 事件与 run_main_agent 返回值契约的 pytest 用例。"""
 import pytest
 
-from app.agent.runtime.events import (
+from app.agent.common.events import (
     FINAL_FIELDS, TURN_RESULT_FIELDS, build_final_event, build_turn_result,
 )
 

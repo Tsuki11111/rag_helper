@@ -2,8 +2,8 @@
 import httpx
 import pytest
 
-import app.agent.tools.order.api.actions as _aa
-from app.agent.tools.order.domain.rules import BATCH_LIMIT
+import app.agent.tools.order.actions as _aa
+from app.agent.tools.order.rules import BATCH_LIMIT
 
 globals().update({k: v for k, v in vars(_aa).items() if not k.startswith("__")})
 
@@ -27,7 +27,7 @@ def _check_order_actions_tools() -> list:
     """下单/退款/催发货工具：无票据不发请求、参数正确、草稿口径明确、错误可读。"""
     import httpx
 
-    from app.agent.runtime.tool_context import reset_tool_context, set_tool_context
+    from app.core.tool_context import reset_tool_context, set_tool_context
 
     problems = []
     real_post, real_get = httpx.post, httpx.get
@@ -181,7 +181,7 @@ def _check_order_precheck() -> list:
     """动作前预检：库存不足 / 规格不存在 / 地址不存在 / 订单状态不允许时不创建草稿。"""
     import httpx
 
-    from app.agent.runtime.tool_context import reset_tool_context, set_tool_context
+    from app.core.tool_context import reset_tool_context, set_tool_context
 
     problems = []
     real_post, real_get = httpx.post, httpx.get
@@ -250,7 +250,7 @@ def _check_batch_actions() -> list:
     """批量草稿：逐单调用、单条失败不影响其余、汇总成功/失败、逐张确认口径。"""
     import httpx
 
-    from app.agent.runtime.tool_context import reset_tool_context, set_tool_context
+    from app.core.tool_context import reset_tool_context, set_tool_context
 
     problems = []
     real_post, real_get = httpx.post, httpx.get

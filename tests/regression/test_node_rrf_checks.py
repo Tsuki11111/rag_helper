@@ -1,10 +1,10 @@
-"""app.agent.tools.product_kb.application.nodes.node_rrf 回归用例（从生产模块迁出，2026-12-05 D46）。
+"""app.agent.tools.product_kb.nodes.node_rrf 回归用例（从生产模块迁出，2026-12-05 D46）。
 
 保留原 `_check_*` 的事故注释与「空列表 = 通过」契约；pytest 只负责收集与跳过。
 """
 import pytest
 
-import app.agent.tools.product_kb.application.nodes.node_rrf as _mod
+import app.agent.tools.product_kb.nodes.node_rrf as _mod
 
 globals().update({k: v for k, v in vars(_mod).items() if not k.startswith("__")})
 
@@ -21,7 +21,7 @@ def _check_fusion() -> list:
 
     :return: 问题描述列表，空表示通过
     """
-    from app.agent.tools.product_kb.domain.state import create_query_default_state
+    from app.agent.tools.product_kb.state import create_query_default_state
     from app.utils.task_utils import clear_task
 
     embedding_chunks = [

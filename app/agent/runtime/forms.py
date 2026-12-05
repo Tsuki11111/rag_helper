@@ -1,7 +1,8 @@
 """会话内表单（2026-11-07，评审通过；协议见 proto/agent.proto + docs/form-protocol-review.md）
 
 agent 侧职责只有两件事：
-1. **下发**：主 agent 调用表单工具 → 表单进 ContextVar 收集器 → 随 final 事件/历史下发；
+1. **下发**：主 agent 调用表单工具 → 表单进本轮收集器
+   （`app/agent/context/collectors.py`）→ 随 final 事件/历史下发；
 2. **回传处理**：Java 把用户提交的 `FormResult` 放回下一轮 Converse → 这里按 `form_type`
    **直接调工具**（不经过模型猜参数），并校验 form_id「本会话下发过、未过期、只用一次」。
 
@@ -10,9 +11,9 @@ agent 侧职责只有两件事：
 import json
 import time
 import uuid
-from contextvars import ContextVar
 from typing import Any, Dict, List, Optional
 
+from app.agent.context.collectors import add_form
 from app.clients.redis_clients import (
     REDIS_DOWN_ERRORS,
     TaskStoreUnavailable,
@@ -24,43 +25,6 @@ from app.core.logger import logger
 # 表单有效期（秒）：与 review 稿一致，前端/服务端共用这个默认值
 FORM_TTL_SECONDS = 600
 
-# 当前这一轮要下发的表单（最多 1 张）。None 表示当前不在收集上下文（如子图/CLI）
-_FORMS: ContextVar[Optional[list]] = ContextVar("agent_forms", default=None)
-
-def reset_forms():
-    """开一轮新的收集器（run_main_agent 用），返回 token 供 finally 复位。"""
-    return _FORMS.set([])
-
-def reset_forms_token(token) -> None:
-    _FORMS.reset(token)
-
-def add_form(form: Dict[str, Any]) -> None:
-    """把表单放进当前轮的收集器；不在收集上下文时忽略（例如离线调用）。"""
-    bucket = _FORMS.get()
-    if bucket is None:
-        logger.warning("[forms] 当前不在 run_main_agent 上下文，表单未收集")
-        return
-    if bucket:
-        # 契约约定一轮最多 1 张：后来者丢弃，避免前端同时弹多张
-        logger.warning("[forms] 本轮已有表单，忽略第二张（契约：最多 1 张）")
-        return
-    bucket.append(form)
-
-def current_forms() -> List[Dict[str, Any]]:
-    return list(_FORMS.get() or [])
-
-def merge_forms(forms: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """去重保序（按 form_id）；空值过滤。"""
-    out, seen = [], set()
-    for form in forms or []:
-        if not isinstance(form, dict):
-            continue
-        fid = form.get("form_id")
-        if not fid or fid in seen:
-            continue
-        seen.add(fid)
-        out.append(form)
-    return out
 
 def build_form(form_type: str, title: str, fields: List[Dict[str, Any]],
                meta: Dict[str, Any] = None, description: str = "",
@@ -227,8 +191,8 @@ def dispatch_form_result(form_id: str, values: Dict[str, str],
             return {"ok": False, "kind": "duplicate", "form": form,
                     "answer": "这张表单正在处理或已经提交过了，请勿重复提交。"}
         # 局部导入：避免 main_agent ↔ order_actions 的循环依赖
-        from app.agent.tools.order.api.actions import prepare_refund
-        from app.agent.runtime.tool_errors import is_failure_text
+        from app.agent.tools.order.actions import prepare_refund
+        from app.agent.common.tool_errors import is_failure_text
         try:
             text = prepare_refund(order_no, reason=reason)
         except Exception:

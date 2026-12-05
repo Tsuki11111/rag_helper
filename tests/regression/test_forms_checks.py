@@ -5,6 +5,7 @@
 import pytest
 
 import app.agent.runtime.forms as _mod
+from app.agent.context import close_collectors, current_forms, open_collectors
 
 globals().update({k: v for k, v in vars(_mod).items() if not k.startswith("__")})
 
@@ -12,7 +13,7 @@ globals().update({k: v for k, v in vars(_mod).items() if not k.startswith("__")}
 def _check_forms_roundtrip() -> list:
     """回归：下发 → 回传 → 按 form_type 调工具；过期/重复/缺值都拒绝。"""
     problems = []
-    real_bucket = _FORMS.set([])
+    collectors = open_collectors()
     try:
         text = request_refund_reason_form("20261107164942602122")
         forms = current_forms()
@@ -29,10 +30,10 @@ def _check_forms_roundtrip() -> list:
         if (form.get("fields") or [{}])[0].get("options"):
             problems.append("退款原因选项不应由 rag_helper 硬编码")
     finally:
-        _FORMS.reset(real_bucket)
+        close_collectors(collectors)
 
     # 回传：直接调工具（打桩 prepare_refund，验证参数是表单里的 reason）
-    import app.agent.tools.order.api.actions as oa
+    import app.agent.tools.order.actions as oa
     real_prepare = oa.prepare_refund
     calls = []
 
@@ -73,12 +74,12 @@ def _check_forms_roundtrip() -> list:
             problems.append(f"缺值未被拒绝：{missing}")
 
         # 改地址：下发 + 回传直接调 Java 内部接口（打桩）
-        real_bucket = _FORMS.set([])
+        addr_collectors = open_collectors()
         try:
             addr_text = request_address_edit_form(1590)
             addr_forms = current_forms()
         finally:
-            _FORMS.reset(real_bucket)
+            close_collectors(addr_collectors)
         if not addr_forms or addr_forms[0].get("form_type") != "address_edit":
             problems.append(f"地址表单未下发：{addr_forms}")
         addr_form = addr_forms[0] if addr_forms else {}

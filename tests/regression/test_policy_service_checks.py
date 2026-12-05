@@ -1,10 +1,10 @@
-"""app.agent.tools.policy.application.policy_service 回归用例（从生产模块迁出，2026-12-05 D46）。
+"""app.agent.tools.policy.policy_service 回归用例（从生产模块迁出，2026-12-05 D46）。
 
 保留原 `_check_*` 的事故注释与「空列表 = 通过」契约；pytest 只负责收集与跳过。
 """
 import pytest
 
-import app.agent.tools.policy.application.policy_service as _mod
+import app.agent.tools.policy.policy_service as _mod
 
 globals().update({k: v for k, v in vars(_mod).items() if not k.startswith("__")})
 

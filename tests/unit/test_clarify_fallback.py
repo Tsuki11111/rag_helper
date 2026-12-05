@@ -1,5 +1,5 @@
 """规格追问兜底：优先透传 clarify.question。"""
-from app.agent.tools.product_kb.domain.outcome import clarify_fallback_text
+from app.agent.tools.product_kb.outcome import clarify_fallback_text
 
 
 def test_variant_question_is_passed_through():

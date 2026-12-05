@@ -17,8 +17,8 @@ from typing import Any
 
 import httpx
 
-from app.agent.runtime.tool_context import current_tool_context
-from app.agent.runtime.tool_errors import ToolError
+from app.core.tool_context import current_tool_context
+from app.agent.common.tool_errors import ToolError
 from app.conf.its_mygo_config import its_mygo_config
 from app.core.logger import logger
 

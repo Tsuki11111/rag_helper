@@ -1,5 +1,5 @@
 """订单工具组（主 Agent 直连）。"""
-from app.agent.tools.order.api.tools import (
+from app.agent.tools.order.tools import (
     ORDER_TOOLS,
     list_addresses,
     prepare_order,

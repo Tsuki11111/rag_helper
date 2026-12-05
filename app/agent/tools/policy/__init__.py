@@ -1,4 +1,4 @@
 """平台政策工具（主 Agent 直连）。"""
-from app.agent.tools.policy.api.tools import search_platform_policy
+from app.agent.tools.policy.tools import search_platform_policy
 
 __all__ = ["search_platform_policy"]
