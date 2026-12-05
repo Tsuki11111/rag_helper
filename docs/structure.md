@@ -135,10 +135,10 @@ entrypoints → agent / importing / eval → clients / conf / lm / core / utils
 ## 8. 待办（已识别，尚未迁）
 
 1. `app/core` 与 `app/utils` 仍混有业务/基础设施：`task_utils`、`document_admin`、
-   `knowledge_gaps`、`regression` 需要按 `shared/` / `infrastructure/` / `services/` 再拆。
-2. `main_agent.py` 仍较大：turn runner、ContextVar、表单/内部事件、约 800 行自测待拆；
-   自测迁 `tests/` 时一并处理。
+   `knowledge_gaps` 需要按 `shared/` / `infrastructure/` / `services/` 再拆。
+2. `main_agent.py` 仍较大：turn runner、ContextVar、表单/内部事件待拆；
+   自测部分已随 D46 迁入 `tests/`。
 3. `product_kb` 还没有 `domain/ports.py` / `infrastructure/`，节点直接依赖 Milvus/Redis；
    这是图型特例，迁移前先保持现状。
-4. `pytest` 与 CI 已接入；剩余历史 `_check_*` 随触达迁移。
+4. `pytest` 与 CI 已接入并作为唯一测试入口；历史 `_check_*` 已全部迁入 `tests/regression/`。
 5. `output/` 下的旧重导脚本已改导入 `app.importing.api`；`app/import_process` shim 已删除。
