@@ -48,7 +48,7 @@
   →（不足则改写再来一轮）→ 生成。
 - **进化 M0–M5 完成**：统一询问入口、subagent 编排、HTTP/SSE + gRPC、执行流界面。
 - **电商客服能力 M6–M13 完成**：真实订单查询、物流摘要、AI 导购 / 商品卡、
-  智能下单 / 退款草稿、催发货 / 催退款。
+  智能下单 / 退款草稿、催发货 / 催退款（2026-12-06 起免确认，Java 直接发平台通知）。
 - **企业化改造 8/16**（Phase 1 / 2）；评估 P0 / P1 完成，**P3 LLM-as-Judge MVP 完成（2026-10-26）**，P5 部分。
 - **ItsMyGo 联合部署**；2026-10-25 与 Java 侧完成真实联调。
 - **召回一致性 + 图片同源（2026-11-05）**：同一问题首轮检索结果缓存 10 分钟、
@@ -5741,6 +5741,28 @@ LangChain 校验会把 `items` 每行转成 `_OrderItem` **Pydantic 模型实例
 Mongo 实测删除会话后 `chat_message` / `chat_session` / `checkpoints` /
 `checkpoint_writes` 均无残留，`query_runs` 保留；新会话问「我刚才让你推荐什么了」
 → 无检索（products=0），回答「这是咱们会话的第一条正式消息……」。
+
+### 3.155 催办改为免确认直发平台通知（2026-12-06）
+
+**背景**：ItsMyGo 用户要求智能体识别催发货 / 催退款意图后不再二次确认，直接以平台通知
+形式发给商家；商家端任意页面顶部弹提示条（只展示最新一条、创建后最多 1 分钟）。
+Java 侧已改为在 prepare 内直接发送，旧的 `urge-*-confirmed` 内部事件与执行图不再由新流程触发。
+
+**本仓库改动**
+- `prepare_urge_shipment` / `prepare_urge_refund`（含批量）工具描述与返回文案改为
+  「已直接给商家发送…平台通知（无需用户确认）」；只有 Java 返回 `status=SUCCEEDED`
+  才按成功口径回复，否则提示「没有发送成功」。
+- `OrderActionService.batch_result` 增加 `sent_directly` 参数：催办批量汇总显示
+  「已直接通知商家」，不再要求「逐张确认」；退款批量保持原样。
+- `prompts/main_agent.prompt`：订单服务段落、催办规则、事实纪律改为「催办免确认」；
+  下单 / 退款仍需用户确认卡片。
+- `trace_labels`：催办显示「通知商家催发货 / 催退款」。
+- `internal_events.py` / `shipment_graph.py` / `refund_graph.py` 等旧确认链路保留，
+  但只服务 Java V49 之前遗留的 `PENDING_CONFIRM` 草稿（Java 已统一作废）。
+- 测试 `tests/unit/test_order_actions_checks.py` 更新假响应与断言。
+
+**验证**：`pytest tests/unit` **163 passed**（含 `test_order_actions_checks` 4 条与
+`test_ab_main_agent` 标签映射用例；`scripts/ab_main_agent.py` 的能力映射同步补了新标签）。
 
 ## 4. 已知陷阱（踩过的坑，务必注意）
 

@@ -190,7 +190,7 @@ class OrderActionService:
             f"退款原因 {summary.get('refundReason') or clean_reason or '未填写'}。")
 
     def prepare_urge_shipment(self, order_no: str) -> str:
-        """准备催发货消息草稿（不会直接发送）。"""
+        """催发货：校验通过后 Java 立即给商家发平台通知，不再需要用户确认。"""
         no = (order_no or "").strip()
         if not no:
             return "请提供要催发货的订单号。"
@@ -201,16 +201,18 @@ class OrderActionService:
         data, error = self._call("/internal/agent/actions/urge-shipment", {"orderNo": no})
         if error:
             return error
+        status = (data or {}).get("status")
+        if status != "SUCCEEDED":
+            return f"催发货没有发送成功（动作状态：{status or '未知'}），请稍后重试。"
         summary = (data or {}).get("summary") or {}
         return (
-            "催发货消息草稿已生成（尚未发送）。请让用户在下方确认卡片里核对并点击"
-            "「确认催发货」；确认后才会通知商家。\n"
+            "已直接给商家发送催发货平台通知（无需用户确认）。\n"
             f"订单 {summary.get('orderNo') or no}，"
             f"店铺 {summary.get('merchantName') or '未知'}，"
             f"当前状态 {summary.get('statusLabel') or '未知'}。")
 
     def prepare_urge_refund(self, order_no: str) -> str:
-        """准备催退款消息草稿（不会直接发送）。"""
+        """催退款：校验通过后 Java 立即给商家发平台通知，不再需要用户确认。"""
         no = (order_no or "").strip()
         if not no:
             return "请提供要催退款的订单号。"
@@ -221,10 +223,12 @@ class OrderActionService:
         data, error = self._call("/internal/agent/actions/urge-refund", {"orderNo": no})
         if error:
             return error
+        status = (data or {}).get("status")
+        if status != "SUCCEEDED":
+            return f"催退款没有发送成功（动作状态：{status or '未知'}），请稍后重试。"
         summary = (data or {}).get("summary") or {}
         return (
-            "催退款消息草稿已生成（尚未发送）。请让用户在下方确认卡片里核对并点击"
-            "「确认催退款」；确认后才会提醒商家处理退款。\n"
+            "已直接给商家发送催退款平台通知（无需用户确认）。\n"
             f"订单 {summary.get('orderNo') or no}，"
             f"店铺 {summary.get('merchantName') or '未知'}，"
             f"当前状态 {summary.get('statusLabel') or '未知'}，"
@@ -250,8 +254,13 @@ class OrderActionService:
 
     def batch_result(self, action_cn: str,
                      order_nos: str | list[str] | tuple[str, ...],
-                     single: Callable[[str], str]) -> str:
-        """批量执行单条草稿工具并汇总；单条失败不中断其余。"""
+                     single: Callable[[str], str],
+                     sent_directly: bool = False) -> str:
+        """批量执行单条工具并汇总；单条失败不中断其余。
+
+        `sent_directly=True` 用于催办：每条工具已在校验通过后直接通知商家，
+        汇总文案不能再让用户去确认卡片。
+        """
         cleaned = self.clean_order_nos(order_nos)
         if not cleaned:
             return f"请提供至少一个要{action_cn}的订单号。"
@@ -266,18 +275,24 @@ class OrderActionService:
                 succeeded.append(no)
         lines = [f"批量{action_cn}：成功 {len(succeeded)} 单，失败 {len(failed)} 单。"]
         if succeeded:
-            lines.append("已生成草稿（**尚未发送**，请逐张确认）：" + "、".join(succeeded))
+            if sent_directly:
+                lines.append("已直接通知商家（无需确认）：" + "、".join(succeeded))
+            else:
+                lines.append("已生成草稿（**尚未发送**，请逐张确认）：" + "、".join(succeeded))
         if failed:
-            lines.append("未生成草稿：")
+            lines.append("未处理：" if sent_directly else "未生成草稿：")
             lines.extend(failed)
-        lines.append("每单都需要用户在对应的确认卡片上点击确认后才会真正执行。")
+        if not sent_directly:
+            lines.append("每单都需要用户在对应的确认卡片上点击确认后才会真正执行。")
         return "\n".join(lines)
 
     def prepare_refunds(self, order_nos) -> str:
         return self.batch_result("退款申请", order_nos, self.prepare_refund)
 
     def prepare_urge_shipments(self, order_nos) -> str:
-        return self.batch_result("催发货", order_nos, self.prepare_urge_shipment)
+        return self.batch_result("催发货", order_nos, self.prepare_urge_shipment,
+                                 sent_directly=True)
 
     def prepare_urge_refunds(self, order_nos) -> str:
-        return self.batch_result("催退款", order_nos, self.prepare_urge_refund)
+        return self.batch_result("催退款", order_nos, self.prepare_urge_refund,
+                                 sent_directly=True)

@@ -79,11 +79,13 @@ def _check_order_actions_tools() -> list:
             }})
         if url.endswith("/actions/urge-shipment"):
             return _FakeResp({"code": 200, "data": {
+                "status": "SUCCEEDED",
                 "summary": {"orderNo": "NO123", "merchantName": "平台自营",
                             "statusLabel": "待发货"},
             }})
         if url.endswith("/actions/urge-refund"):
             return _FakeResp({"code": 200, "data": {
+                "status": "SUCCEEDED",
                 "summary": {"orderNo": "NO123", "merchantName": "平台自营",
                             "statusLabel": "退款中", "refundReason": "商品有瑕疵"},
             }})
@@ -127,13 +129,13 @@ def _check_order_actions_tools() -> list:
             problems.append(f"退款原因未回显：{text!r}")
 
         text = prepare_urge_shipment("NO123")
-        if "尚未发送" not in text:
-            problems.append(f"催发货草稿口径不清晰：{text!r}")
+        if "已直接给商家发送催发货平台通知" not in text:
+            problems.append(f"催发货免确认口径不清晰：{text!r}")
 
         state["status"] = "REFUNDING"
         text = prepare_urge_refund("NO123")
-        if "尚未发送" not in text or "确认催退款" not in text:
-            problems.append(f"催退款草稿口径不清晰：{text!r}")
+        if "已直接给商家发送催退款平台通知" not in text:
+            problems.append(f"催退款免确认口径不清晰：{text!r}")
 
         text = list_addresses()
         if "id=7" not in text or "默认" not in text:
@@ -277,6 +279,7 @@ def _check_batch_actions() -> list:
             if no == "NO2":
                 return _FakeResp({"code": 400, "message": "该订单不在可催范围"})
             return _FakeResp({"code": 200, "data": {
+                "status": "SUCCEEDED",
                 "summary": {"orderNo": no, "merchantName": "平台自营",
                             "statusLabel": "待发货"}}})
         raise AssertionError(f"unexpected POST {url}")
@@ -287,7 +290,7 @@ def _check_batch_actions() -> list:
         text = prepare_urge_shipments("NO1, NO2，NO1")
         if state["urge_calls"] != ["NO1", "NO2"]:
             problems.append(f"批量去重/逐单调用不对：{state['urge_calls']}")
-        for expected in ("成功 1 单", "失败 1 单", "逐张确认", "该订单不在可催范围"):
+        for expected in ("成功 1 单", "失败 1 单", "已直接通知商家", "该订单不在可催范围"):
             if expected not in text:
                 problems.append(f"批量汇总缺少 {expected!r}：{text!r}")
         if not text.startswith("批量催发货"):

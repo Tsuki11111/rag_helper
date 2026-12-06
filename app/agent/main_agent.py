@@ -4,7 +4,7 @@
 2026-12-05 起不再使用 deepagents：主 agent 用 LangChain `create_agent`
 （底层编译成 LangGraph），所有能力以工具形式挂上来：
 - `search_product_kb`：包住 RAG 检索图（无 checkpointer），返回紧凑答案 + 图片侧通道
-- `ORDER_TOOLS`：订单查询 / 地址 / 下单·退款·催办草稿（只 prepare，Java 确认执行）
+- `ORDER_TOOLS`：订单查询 / 地址 / 下单·退款草稿 / 催办（校验后直接通知商家）
 - 导购 4 工具、平台政策 1 工具、表单、消费报告、话术
 
 本文件只保留组装与路由：
@@ -92,7 +92,8 @@ def main_agent_system_prompt() -> str:
 
 # 主 agent 直接挂的工具：产品检索 + 导购 + 政策 + 订单 + 表单 + 消费报告 + 话术。
 # 2026-12-05：不再注册 subagent；search_product_kb 内部跑编译好的检索图，
-# order-service 的 9 个工具直接作为工具组挂上来（只 prepare，Java 确认执行）。
+# order-service 的 9 个工具直接作为工具组挂上来（下单/退款只 prepare，
+# 催办校验后由 Java 直接通知商家）。
 MAIN_AGENT_TOOLS = [
     search_product_kb,
     *PRODUCT_GUIDE_TOOLS,

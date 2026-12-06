@@ -1,4 +1,8 @@
-"""Java 内部事件：不进模型、不存用户消息，只执行对应的订单动作图。"""
+"""Java 内部事件：不进模型、不存用户消息，只执行对应的订单动作图。
+
+催发货 / 催退款确认事件只服务升级前遗留的 `PENDING_CONFIRM` 草稿（Java V49 已统一
+置为 CANCELLED）；新流程在 prepare 内直接发送平台通知，不再触发这两个事件。
+"""
 import json
 
 from app.agent.common.events import build_turn_result

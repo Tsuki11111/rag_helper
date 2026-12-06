@@ -1113,32 +1113,35 @@ order-service 的 `query_orders` 回调 Java `POST /internal/agent/orders/query`
 模型无法指定别的用户。HTTP / CLI 路径没有票据，工具返回「无权限」，不抛异常。
 详见 HANDOFF §3.58。
 
-**写操作工具（M9/M10/M8）**：`search_products` / `list_addresses` 是只读目录工具；
-`prepare_order` / `prepare_refund` / `prepare_urge_shipment` / `prepare_urge_refund`
-只调 Java 的 `/internal/agent/actions/*` 生成 `PENDING_CONFIRM` 草稿，返回文本固定带
-「尚未下单 / 尚未提交 / 尚未发送」。用户在平台聊天卡片确认后，Java 按服务端快照执行
-（`OrderService.create` / `applyRefund`）；催发货 / 催退款则由 agent 图回调 Java 的发送工具：
-催发货由 Java 写商家 `URGE_SHIPMENT` 站内通知（商家铃铛，不写顾客—商家会话），
-催退款由 Java 调 `ChatService.sendAgentText` 落库为 AGENT 消息。
-**agent 不持有确认能力，模型也不能指定用户、金额或地址以外的业务参数**。
-催发货仅允许 `PAID` 且未发货的订单，催退款仅允许 `REFUNDING`；发送工具都会重新校验状态。
-详见 HANDOFF §3.59 / §3.63 / §3.64。
+**写操作工具（M9/M10/M8；催办 2026-12-06 改为免确认）**：`search_products` /
+`list_addresses` 是只读目录工具；`prepare_order` / `prepare_refund` 只调 Java 的
+`/internal/agent/actions/*` 生成 `PENDING_CONFIRM` 草稿，返回文本固定带
+「尚未下单 / 尚未提交」，用户在平台聊天卡片确认后由 Java 按服务端快照执行
+（`OrderService.create` / `applyRefund`）。
 
-**催发货执行图（M8）**：`shipment_graph.py` 用 LangGraph `StateGraph` 串
+`prepare_urge_shipment` / `prepare_urge_refund`（含批量）则是**免确认**：
+Java 在 prepare 内校验订单归属、状态与 10 分钟冷却后，立即写商家平台通知
+（`URGE_SHIPMENT` / `URGE_REFUND`，平台自营店通知管理员），动作直接落 `SUCCEEDED / FAILED`；
+工具返回「已直接给商家发送…平台通知（无需用户确认）」。不再写顾客—商家会话，
+也不再触发内部事件 / 执行图。
+**agent 不持有确认能力，模型也不能指定用户、金额或地址以外的业务参数**。
+催发货仅允许 `PAID` 且未发货的订单，催退款仅允许 `REFUNDING`；Java 发送前都会重新校验状态。
+
+**催发货执行图（M8，旧确认链路）**：`shipment_graph.py` 用 LangGraph `StateGraph` 串
 `nodes/` 下的 `send_merchant_message → compose_reply → save_reply`；状态定义在
 `state.py`，工具在 `tools/`。Java `confirm` 用 gRPC metadata
 `x-agent-internal-event: urge-shipment-confirmed` 触发（附 tool ticket）；
 `run_main_agent` 不进模型、不存用户消息，先由 agent 调 Java 发送工具
 `POST /internal/agent/actions/urge-shipment/send`，Java 校验后写商家 `URGE_SHIPMENT`
-站内通知（2026-11-08 起不再写顾客—商家会话），
-再由图写「催发货已完成 / 失败 + 代商家致歉」的 assistant 历史。
-详见 HANDOFF §3.63。
+站内通知，再由图写「催发货已完成 / 失败 + 代商家致歉」的 assistant 历史。
+**2026-12-06 起新流程不再触发本图**，Java V49 已把旧待确认草稿统一作废；
+图仅作为异常场景兼容入口保留。详见 HANDOFF §3.63。
 
-**催退款执行图（M8 二期）**：`refund_graph.py` 同构串
+**催退款执行图（M8 二期，旧确认链路）**：`refund_graph.py` 同构串
 `send_refund_message → compose_refund_reply → save_reply`；Java 用 metadata
 `x-agent-internal-event: urge-refund-confirmed` 触发，agent 调
 `POST /internal/agent/actions/urge-refund/send`，Java 重新校验仍为 `REFUNDING` 后落库。
-详见 HANDOFF §3.64。
+**2026-12-06 起新流程不再触发本图**，催退款改为直接写平台通知。详见 HANDOFF §3.64。
 
 **导购与商品卡（M11–M13）**：导购工具 `search_products`（2026-12-05 起主 agent 直连）先走
 Java 目录接口（关键词 / 分类 / 价格 / 排序），关键词结果不足时用 `semantic_index`
@@ -2368,12 +2371,12 @@ Ragas/DeepEval 属于「离线指标库」，当前 gold 集与断言还没到�
 - **没有答案反思循环**：检索循环只纠正「检索证据」，不纠正「答案措辞/事实错误」；
   后者要另做 critic + 重写，成本与延迟更高。
 - **order-service 已接 Java 真实订单接口（M7）**：查订单 / 物流、列地址、准备下单与
-  退款草稿、催发货草稿；商品搜索由主 agent 直教导购工具完成（2026-12-05 起）。下单/退款/催发货只生成
-  `PENDING_CONFIRM` 草稿，
-  必须由用户在确认卡片点击后由 Java 执行。
+  退款草稿、催发货 / 催退款；商品搜索由主 agent 直教导购工具完成（2026-12-05 起）。
+  下单 / 退款只生成 `PENDING_CONFIRM` 草稿，必须由用户在确认卡片点击后由 Java 执行；
+  催办（2026-12-06 起）校验通过后由 Java 直接发平台通知，无需确认。
 - **Java 侧已接入**：ItsMyGo（Java 单体）通过 gRPC 调本服务。已跑通的范围包括
-  问答 + 执行流 SSE、订单/物流/地址工具回调、下单/退款/催发货草稿与确认卡片、
-  知识库导入代理、管理端智能体评测代理；联合部署见 §9.1.1。
+  问答 + 执行流 SSE、订单/物流/地址工具回调、下单/退款草稿与确认卡片、
+  催办免确认通知、知识库导入代理、管理端智能体评测代理；联合部署见 §9.1.1。
 - **跨服务 trace 仍未做**：Java 与本服务各自记 trace，没有统一 trace 上下文；
   排查跨服务问题前先上 OpenTelemetry（见 §12.5）。
 

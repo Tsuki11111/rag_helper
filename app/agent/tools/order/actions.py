@@ -95,13 +95,13 @@ def prepare_refund(order_no: str, reason: str = "") -> str:
 
 @tool("prepare_urge_shipment", args_schema=_OrderNoArgs)
 def prepare_urge_shipment(order_no: str) -> str:
-    """准备催发货消息草稿（**不会直接发送**，必须用户在确认卡片里点确认）。"""
+    """催发货：校验通过后**直接给商家发平台通知**，无需用户确认。"""
     return _service().prepare_urge_shipment(order_no)
 
 
 @tool("prepare_urge_refund", args_schema=_OrderNoArgs)
 def prepare_urge_refund(order_no: str) -> str:
-    """准备催退款消息草稿（**不会直接发送**，必须用户在确认卡片里点确认）。"""
+    """催退款：校验通过后**直接给商家发平台通知**，无需用户确认。"""
     return _service().prepare_urge_refund(order_no)
 
 
@@ -113,11 +113,11 @@ def prepare_refunds(order_nos: list[str]) -> str:
 
 @tool("prepare_urge_shipments", args_schema=_BatchOrderNosArgs)
 def prepare_urge_shipments(order_nos: list[str]) -> str:
-    """批量准备催发货草稿（逐单一张确认卡片，**不会发送**）。"""
+    """批量催发货：逐单校验通过后**直接给商家发平台通知**，无需确认。"""
     return _service().prepare_urge_shipments(order_nos)
 
 
 @tool("prepare_urge_refunds", args_schema=_BatchOrderNosArgs)
 def prepare_urge_refunds(order_nos: list[str]) -> str:
-    """批量准备催退款草稿（逐单一张确认卡片，**不会发送**）。"""
+    """批量催退款：逐单校验通过后**直接给商家发平台通知**，无需确认。"""
     return _service().prepare_urge_refunds(order_nos)
