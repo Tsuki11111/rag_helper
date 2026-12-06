@@ -1123,6 +1123,14 @@ order-service 的 `query_orders` 回调 Java `POST /internal/agent/orders/query`
 模型无法指定别的用户。HTTP / CLI 路径没有票据，工具返回「无权限」，不抛异常。
 详见 HANDOFF §3.58。
 
+**订单 / 售后查询（D60，2026-12-06）**：`query_orders` 新增 `keyword`，传给 Java
+按订单项商品名在当前用户订单里模糊匹配（顾客说「打印机订单」时用）；新增
+`query_after_sales(after_sale_no, order_no, status, limit)` 调
+`POST /internal/agent/after-sales/query`，按 `AS` 售后单号 / 订单号查本人售后单，
+返回状态、金额、商品与进度时间。工具描述明确「AS 单号用售后查询」，避免模型把
+售后单号当订单号。`order_guard` 的意图词补「售后」，`query_after_sales` 也计入
+本轮已查工具。
+
 **写操作工具（M9/M10/M8；催办 2026-12-06 改为免确认）**：`search_products` /
 `list_addresses` 是只读目录工具；`prepare_order` / `prepare_refund` 只调 Java 的
 `/internal/agent/actions/*` 生成 `PENDING_CONFIRM` 草稿，返回文本固定带
@@ -1275,7 +1283,8 @@ agent.stream({"messages": messages},
 | `transient` | 超时、连接失败、429/5xx（HTTP 或 body code） | **只读调用**重试 2 次（0.3s / 0.6s 退避，逐次留痕）；**写操作不重试**，返回「这次操作没有提交成功」 |
 | `business` | HTTP 4xx / body code != 200 | 原样转述原因 +「重试无效」，让主 agent 改参数或向用户解释 |
 
-只读标记由调用方声明：`query_orders` / `search_products` / `list_categories` / `list_addresses`
+只读标记由调用方声明：`query_orders` / `query_after_sales` / `search_products` /
+`list_categories` / `list_addresses`
 （以及预检用的 `/catalog/all`）都是 `read_only=True`；`prepare_*` 一律不传。
 
 **动作前预检**（`app/agent/tools/order/order_action_service.py`，只读、不产生草稿）：

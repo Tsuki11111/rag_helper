@@ -28,6 +28,7 @@ NODE_NAME = "order_guard"
 # 本轮已经查过 / 已经催过，就不再要求重试
 ORDER_TOOL_NAMES = {
     "query_orders",
+    "query_after_sales",
     "prepare_urge_shipment",
     "prepare_urge_refund",
     "prepare_urge_shipments",
@@ -36,7 +37,7 @@ ORDER_TOOL_NAMES = {
 }
 
 # 订单 / 发货意图词：出现任意一个就认为用户在问订单或催办
-_ORDER_TERMS = ("发货", "物流", "快递", "到货", "收货", "订单", "催")
+_ORDER_TERMS = ("发货", "物流", "快递", "到货", "收货", "订单", "催", "售后")
 
 # 规则 / 政策 / 费用类问题：即使带「发货 / 快递」也不强制查订单
 _POLICY_TERMS = (
@@ -59,9 +60,10 @@ _RECALL_RE = re.compile(
 _RETRY_INSTRUCTION = (
     "【必须先查本轮订单】你还没有查询本轮订单，不能直接用历史消息里的订单号、"
     "状态或物流回答。请立即调用 `query_orders`（用户提到商品 / 品类时，按商品名匹配订单）"
-    "查看当前用户最近的订单，然后：待发货的订单调用 `prepare_urge_shipment` 直接催商家"
+    "查看当前用户最近的订单；如果用户在问售后进度、退款到账或给了 AS 开头的售后单号，"
+    "先调用 `query_after_sales`。然后：待发货的订单调用 `prepare_urge_shipment` 直接催商家"
     "（免确认），并按回访话术回复；已发货 / 已完成的如实说明状态，不要催；"
-    "有多笔可能匹配时列出候选、只问用户是哪一单；没查到就如实说明并请用户提供订单号。"
+    "有多笔可能匹配时列出候选、只问用户是哪一单；没查到就如实说明并请用户提供单号。"
     "不要引用历史消息里的订单、状态或物流。"
 )
 

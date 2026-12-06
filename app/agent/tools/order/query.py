@@ -22,16 +22,22 @@ class _QueryOrdersArgs(BaseModel):
     order_no: str = Field("", description="订单号；不传则返回最近的订单")
     status: str = Field(
         "", description="可选，订单状态过滤，如 PAID / SHIPPED / REFUNDING，多个用逗号分隔")
+    keyword: str = Field(
+        "", description="可选，按商品名搜索自己的订单，如「打印机」；"
+                        "顾客说某商品的订单、但没给订单号时用它")
     limit: int = Field(5, description="不传订单号时最多返回几笔，默认 5（Java 侧上限 10）")
 
 
 @tool("query_orders", args_schema=_QueryOrdersArgs)
-def query_orders(order_no: str = "", status: str = "", limit: int = 5) -> str:
+def query_orders(order_no: str = "", status: str = "", keyword: str = "",
+                 limit: int = 5) -> str:
     """查询当前登录用户自己的订单状态与物流。
 
     :param order_no: 订单号；不传则返回最近的订单
     :param status: 可选，订单状态过滤，如 PAID / SHIPPED / REFUNDING，多个用逗号分隔
+    :param keyword: 可选，按商品名搜索自己的订单（如「打印机」）
     :param limit: 不传订单号时最多返回几笔，默认 5（Java 侧上限 10）
     :return: 供主 agent 转述的订单摘要；查不到或出错时返回可读提示
     """
-    return _service.query_orders(order_no=order_no, status=status, limit=limit)
+    return _service.query_orders(order_no=order_no, status=status,
+                                 keyword=keyword, limit=limit)

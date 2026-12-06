@@ -5894,6 +5894,25 @@ ItsMyGo 前端也已隐藏入口）。Java 侧 `AgentUrgeActionService` 同步�
 **验证**：`tests/unit + tests/regression` 300 条全绿；联合栈实测对售后中订单催退款，
 商家收到 `URGE_REFUND` 通知（内容「当前状态：售后处理中」），客服回复已联系商家并自动关注。
 
+### 3.161 新增 AI 客服查售后与订单商品关键词（D60，2026-12-06）
+
+**背景**：顾客给 ItsMyGo 售后单号 `AS...` 问进度，客服只有 `query_orders`（只认订单号或
+最近 N 笔），把售后单号当订单号查不到；顾客说「打印机订单」时也无法按商品名找单。
+ItsMyGo 侧新增 `POST /internal/agent/after-sales/query`，`orders/query` 加 `keyword`（D60）。
+
+**实现**：
+- 新工具 `query_after_sales(after_sale_no, order_no, status, limit)`（`after_sale.py`、
+  `after_sale_query_service.py`），只读，调 Java 侧接口并格式化售后状态 / 金额 / 商品 /
+  进度时间；工具描述明确「AS 单号、售后进度 / 退款到账用这个」。
+- `query_orders` 增加 `keyword` 透传 Java。
+- `order_guard`：`query_after_sales` 计入本轮已查工具，意图词补「售后」，重试指令区分
+  订单 / 售后；`trace_labels` 加「查询售后」；`scripts/ab_main_agent.py` 的能力映射
+  加「查询售后」→ order。
+
+**验证**：`tests/unit/test_after_sale_query_checks.py` 3 条 + unit/regression 共 303 条全绿；
+联合栈实测客服按 `AS20261206171555617540` 查到「已退款 ¥1099 · 联想海豚系列打印机」，
+按「打印机订单」列出 4 笔含该单。
+
 ## 4. 已知陷阱（踩过的坑，务必注意）
 
 

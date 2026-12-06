@@ -6,6 +6,7 @@ TRACE_TOOL_LABELS = {
     "semantic_search_products": "语义检索商品",
     "list_categories": "查询商品分类",
     "query_orders": "查询订单",
+    "query_after_sales": "查询售后",
     "query_order": "查询订单",
     "list_addresses": "查询收货地址",
     "prepare_order": "整理下单草稿",

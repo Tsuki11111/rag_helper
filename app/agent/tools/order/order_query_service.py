@@ -7,15 +7,22 @@ class OrderQueryService:
     def __init__(self, call_fn: OrderGateway | None = None):
         self._call = call_fn or call
 
-    def query_orders(self, order_no: str = "", status: str = "", limit: int = 5) -> str:
+    def query_orders(self, order_no: str = "", status: str = "",
+                     keyword: str = "", limit: int = 5) -> str:
         """查询当前登录用户自己的订单状态与物流。"""
         safe_order_no = str(order_no or "").strip()
         safe_status = str(status or "").strip()
+        safe_keyword = str(keyword or "").strip()
         try:
             safe_limit = int(limit or 5)
         except (TypeError, ValueError):
             safe_limit = 5
-        payload = {"orderNo": safe_order_no, "status": safe_status, "limit": safe_limit}
+        payload = {
+            "orderNo": safe_order_no,
+            "status": safe_status,
+            "keyword": safe_keyword,
+            "limit": safe_limit,
+        }
         data, error = self._call("/internal/agent/orders/query", payload, read_only=True)
         if error:
             return error

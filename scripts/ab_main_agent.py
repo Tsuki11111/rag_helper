@@ -92,6 +92,7 @@ _TOOL_DETAIL_CAPABILITIES = {
     "查询商品分类": "guide",
     "检索平台政策": "policy",
     "查询订单": "order",
+    "查询售后": "order",
     "查询收货地址": "order",
     "整理下单草稿": "order",
     "整理退款草稿": "order",
