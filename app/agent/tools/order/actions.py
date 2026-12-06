@@ -25,6 +25,13 @@ class _RefundArgs(BaseModel):
     reason: str = Field("", description="退款原因（可选，≤200 字）")
 
 
+class _WatchArgs(BaseModel):
+    order_no: str = Field(..., description="要关注的订单号")
+    event: str = Field(
+        "SHIPPED",
+        description="关注目标：SHIPPED=发货，REFUNDED=退款完成；默认 SHIPPED")
+
+
 class _OrderItem(BaseModel):
     productId: int = Field(..., description="商品 id")
     skuId: int = Field(..., description="SKU id")
@@ -103,6 +110,16 @@ def prepare_urge_shipment(order_no: str) -> str:
 def prepare_urge_refund(order_no: str) -> str:
     """催退款：校验通过后**直接给商家发平台通知**，无需用户确认。"""
     return _service().prepare_urge_refund(order_no)
+
+
+@tool("watch_order", args_schema=_WatchArgs)
+def watch_order(order_no: str, event: str = "SHIPPED") -> str:
+    """关注订单进展：发货 / 退款完成后系统主动回访用户（7 天有效）。
+
+    用户明确说「发货了告诉我 / 退款到账告诉我」时调用；催办工具成功后
+    Java 已自动关注，不要再重复调用。
+    """
+    return _service().watch_order(order_no, event)
 
 
 @tool("prepare_refunds", args_schema=_BatchOrderNosArgs)

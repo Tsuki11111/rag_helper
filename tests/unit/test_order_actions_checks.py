@@ -11,7 +11,7 @@ globals().update({k: v for k, v in vars(_aa).items() if not k.startswith("__")})
 for _tool_name in ("list_addresses", "prepare_order", "prepare_refund",
                    "prepare_urge_shipment", "prepare_urge_refund",
                    "prepare_refunds", "prepare_urge_shipments",
-                   "prepare_urge_refunds"):
+                   "prepare_urge_refunds", "watch_order"):
     globals()[_tool_name] = globals()[_tool_name].func
 
 
@@ -80,14 +80,22 @@ def _check_order_actions_tools() -> list:
         if url.endswith("/actions/urge-shipment"):
             return _FakeResp({"code": 200, "data": {
                 "status": "SUCCEEDED",
+                "result": {"followUp": True},
                 "summary": {"orderNo": "NO123", "merchantName": "平台自营",
                             "statusLabel": "待发货"},
             }})
         if url.endswith("/actions/urge-refund"):
             return _FakeResp({"code": 200, "data": {
                 "status": "SUCCEEDED",
+                "result": {"followUp": True},
                 "summary": {"orderNo": "NO123", "merchantName": "平台自营",
                             "statusLabel": "退款中", "refundReason": "商品有瑕疵"},
+            }})
+        if url.endswith("/watches"):
+            return _FakeResp({"code": 200, "data": {
+                "actionNo": "w1", "orderNo": (json or {}).get("orderNo") or "NO123",
+                "event": (json or {}).get("event") or "SHIPPED",
+                "status": "PENDING",
             }})
         raise AssertionError(f"unexpected POST {url}")
 
@@ -102,7 +110,8 @@ def _check_order_actions_tools() -> list:
     try:
         for text in (prepare_order([{"productId": 1, "skuId": 2, "quantity": 1}]),
                      prepare_urge_shipment("NO123"),
-                     prepare_urge_refund("NO123")):
+                     prepare_urge_refund("NO123"),
+                     watch_order("NO123", "SHIPPED")):
             if "权限" not in text:
                 problems.append(f"无票据提示不清晰：{text!r}")
         if calls["n"] != 0:
@@ -133,6 +142,8 @@ def _check_order_actions_tools() -> list:
             problems.append(f"催发货免确认口径不清晰：{text!r}")
         if "回访提示" not in text or "不承诺具体时效" not in text:
             problems.append(f"催发货缺少回访提示：{text!r}")
+        if "系统已自动关注" not in text or "不要再调用 watch_order" not in text:
+            problems.append(f"催发货没有说明自动关注：{text!r}")
 
         state["status"] = "REFUNDING"
         text = prepare_urge_refund("NO123")
@@ -140,6 +151,8 @@ def _check_order_actions_tools() -> list:
             problems.append(f"催退款免确认口径不清晰：{text!r}")
         if "回访提示" not in text or "不承诺具体时效" not in text:
             problems.append(f"催退款缺少回访提示：{text!r}")
+        if "系统已自动关注" not in text:
+            problems.append(f"催退款没有说明自动关注：{text!r}")
 
         text = list_addresses()
         if "id=7" not in text or "默认" not in text:
@@ -325,10 +338,75 @@ def _check_batch_actions() -> list:
         reset_tool_context(token)
     return problems
 
+def _check_watch_order() -> list:
+    """订单关注（M32）：默认发货、中文目标归一、状态预检、文案不承诺轮询。"""
+    import httpx
+
+    from app.core.tool_context import reset_tool_context, set_tool_context
+
+    problems = []
+    real_post, real_get = httpx.post, httpx.get
+    state = {"status": "PAID", "watch_calls": []}
+
+    def _get(url, headers=None, timeout=None, params=None):
+        raise AssertionError(f"unexpected GET {url}")
+
+    def _post(url, json=None, headers=None, timeout=None):
+        if url.endswith("/orders/query"):
+            return _FakeResp({"code": 200, "data": [{
+                "orderNo": (json or {}).get("orderNo") or "NO123",
+                "status": state["status"], "statusLabel": "待发货"}]})
+        if url.endswith("/watches"):
+            state["watch_calls"].append(json or {})
+            return _FakeResp({"code": 200, "data": {
+                "orderNo": (json or {}).get("orderNo"),
+                "event": (json or {}).get("event"), "status": "PENDING"}})
+        raise AssertionError(f"unexpected POST {url}")
+
+    token = set_tool_context("ticket", "1")
+    httpx.post, httpx.get = _post, _get
+    try:
+        text = watch_order("NO123")
+        if "发货关注" not in text or "7 天" not in text:
+            problems.append(f"默认关注发货文案不对：{text!r}")
+        if "不要承诺具体时间" not in text or "定时查询" not in text:
+            problems.append(f"关注文案缺少自主性边界：{text!r}")
+        if state["watch_calls"][-1].get("event") != "SHIPPED":
+            problems.append(f"默认关注目标不是 SHIPPED：{state['watch_calls']}")
+
+        state["status"] = "REFUNDING"
+        text = watch_order("NO123", "退款到账")
+        if "退款完成关注" not in text:
+            problems.append(f"中文退款目标没有归一：{text!r}")
+        if state["watch_calls"][-1].get("event") != "REFUNDED":
+            problems.append(f"退款目标没有转成 REFUNDED：{state['watch_calls']}")
+
+        before = len(state["watch_calls"])
+        text = watch_order("NO123", "随便")
+        if "只支持发货" not in text:
+            problems.append(f"非法关注目标提示不清晰：{text!r}")
+        if len(state["watch_calls"]) != before:
+            problems.append("非法关注目标仍调用了写接口")
+
+        # 状态不允许时预检拦下，不调用写接口
+        state["status"] = "COMPLETED"
+        before = len(state["watch_calls"])
+        text = watch_order("NO123", "SHIPPED")
+        if "预检未通过" not in text or "不能关注发货" not in text:
+            problems.append(f"不可关注状态未被预检拦下：{text!r}")
+        if len(state["watch_calls"]) != before:
+            problems.append("不可关注状态仍调用了写接口")
+    finally:
+        httpx.post, httpx.get = real_post, real_get
+        reset_tool_context(token)
+    return problems
+
+
 CHECKS = [
     ("_check_order_actions_tools", _check_order_actions_tools),
     ("_check_order_precheck", _check_order_precheck),
     ("_check_batch_actions", _check_batch_actions),
+    ("_check_watch_order", _check_watch_order),
 ]
 
 @pytest.mark.parametrize("name,fn", CHECKS, ids=[n for n, _ in CHECKS])

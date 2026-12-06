@@ -49,7 +49,9 @@
 - **进化 M0–M5 完成**：统一询问入口、subagent 编排、HTTP/SSE + gRPC、执行流界面。
 - **电商客服能力 M6–M13 完成**：真实订单查询、物流摘要、AI 导购 / 商品卡、
   智能下单 / 退款草稿、催发货 / 催退款（2026-12-06 起免确认，Java 直接发平台通知，
-  成功后回访安抚用户）。
+  成功后回访安抚用户）；**M32 订单进展关注已实现（2026-12-06）**：`watch_order` +
+  `order-watch-fired` 固定模板回访，Java 在发货 / 退款完成时主动写 assistant 消息
+  （不轮询、不让模型编物流金额，§3.159）。
 - **企业化改造 8/16**（Phase 1 / 2）；评估 P0 / P1 完成，**P3 LLM-as-Judge MVP 完成（2026-10-26）**，P5 部分。
 - **ItsMyGo 联合部署**；2026-10-25 与 Java 侧完成真实联调。
 - **召回一致性 + 图片同源（2026-11-05）**：同一问题首轮检索结果缓存 10 分钟、
@@ -5851,23 +5853,32 @@ Java 侧已改为在 prepare 内直接发送，旧的 `urge-*-confirmed` 内部�
 trace 为「查询订单 → 通知商家催发货」，模型定位到订单 842（HUAWEI MateBook B3-420，PAID），
 动作 `a5560095…` 直接 `SUCCEEDED`，final 按回访话术回复（说明已通知商家 + 共情 + 后续）。
 
-### 3.159 设计：订单进展关注与主动回访（M32，2026-12-06）
+### 3.159 实现：订单进展关注与主动回访（M32，2026-12-06）
 
 **背景**：Java 侧新增订单进展主动回访（ItsMyGo requirements §2.19 / architecture D57），
 用户催办过或明确说「发货了 / 退款到账了告诉我」后，订单状态变化要由买小购主动回访。
-**本次只做设计，未改代码。**
 
-**设计**
-- 新增 `watch_order(order_no, event)` 工具：调 Java `POST /internal/agent/watches`，
-  `event ∈ SHIPPED / REFUNDED`；用户 / 会话取自工具票据，低风险、免确认。
-  催办成功后 Java 自动建关注，agent 不需要重复调；只有用户明确要求「告诉我」且未催办时调。
+**实现**
+- 新增 `watch_order(order_no, event="SHIPPED")` 工具：调 Java
+  `POST /internal/agent/watches`，`event ∈ SHIPPED / REFUNDED`（中文「发货 / 退款到账」
+  先归一）；用户 / 会话取自工具票据，低风险、免确认。先走 `query_orders` 预检状态
+  （发货只允许 PAID，退款完成只允许 REFUNDING）。
+- 催办成功后 Java 自动建关注，工具结果 `result.followUp=true` 会在返回文案里写
+  「系统已自动关注，不要再调 watch_order」；只有用户明确要求「告诉我」且未催办时
+  模型才调 `watch_order`。提示词明确关注只是订阅、不代表已催商家，不承诺时效，
+  不声称会定时查询 / 轮询。
 - Java 订单状态提交后经现有 `x-agent-internal-event` 触发 `order-watch-fired`；
-  agent 不进模型、不写用户消息、不调工具，按 payload 订单快照用固定模板写一条
-  assistant 历史。事实只来自快照，不承诺时效 / 补偿。
+  `internal_events.py` 路由到 `tools/order/graphs/watch_fired.py::run_order_watch_fired`，
+  不进模型、不写用户消息、不调工具，按 payload 订单快照（订单号 / 商品名 / 物流单号 /
+  退款金额）用固定模板写一条 assistant 历史。事实只来自快照，模型不参与。
+- `save_chat_message` 新增可选 `watch_action_no`，`chat_message` 建 sparse 索引；
+  同一次关注重复投递时先查后写，只保留一条回访消息。
 - 不新增 gRPC RPC / proto 字段；关注生命周期、幂等、过期、删除会话取消都在 Java。
-- 契约细节见 requirements §2.43 / architecture D49；Java 侧见 ItsMyGo D57。
+- 契约细节见 requirements §2.43 / architecture D49；Java 侧见 ItsMyGo §3.27.1。
 
-**下一步**：按设计实现工具、内部事件模板与提示词约束，补单测；与 Java 同版本联调。
+**验证**：`test_order_actions_checks.py` 新增关注工具用例（默认发货 / 中文归一 /
+非法目标 / 状态预检 / 自动关注提示），`test_order_watch_fired_graph_checks.py`
+覆盖发货 / 退款模板与幂等；`tests/unit + tests/regression` 共 300 条全绿。
 
 ## 4. 已知陷阱（踩过的坑，务必注意）
 

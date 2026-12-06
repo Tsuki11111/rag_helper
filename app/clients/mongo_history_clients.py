@@ -64,6 +64,9 @@ class HistoryMongoTool:
             # 会话归属：session_id 全局唯一；按用户列会话走第二个索引
             self.chat_session.create_index([("session_id", 1)], unique=True)
             self.chat_session.create_index([("user_id", 1), ("last_active_at", -1)])
+            # 订单关注回访（M32）：按关注动作号查重，保证重复投递只写一条消息。
+            # sparse=True：普通消息没有这个字段，不占索引空间。
+            self.chat_message.create_index([("watch_action_no", 1)], sparse=True)
 
             # 记录成功日志，确认数据库连接和初始化完成
             logger.info(f"Successfully connected to MongoDB: {self.db_name}")
@@ -197,7 +200,8 @@ def save_chat_message(
         form_result_for: str = "",
         message_id: Optional[str] = None,
         user_id: Optional[str] = None,
-        tenant_id: Optional[str] = None
+        tenant_id: Optional[str] = None,
+        watch_action_no: Optional[str] = None
 ) -> str:
     """
     写入/更新单条会话记录到MongoDB
@@ -218,6 +222,8 @@ def save_chat_message(
         历史回放时前端只读展示（契约见 proto/agent.proto）
     :param form_result_for: 这条消息消费的是哪张表单（form_id）—— 用于防重复提交
     :param message_id: 记录主键ID（可选，有值则更新，无值则新增）
+    :param watch_action_no: 订单关注动作号（M32）—— 订单进展回访消息靠它做幂等，
+        同一次关注触发重复投递时只保留一条 assistant 消息
     :return: 插入/更新的记录唯一标识（新增返回ObjectId字符串，更新返回传入的message_id）
 
     **更新时不会改动 `ts`**：它是「这条消息在对话里的位置」，只在创建那一刻定死。
@@ -246,6 +252,9 @@ def save_chat_message(
         "form_result_for": form_result_for or "",  # 本条消费的表单 id（防重放）
         "ts": ts  # 时间戳，仅供参考（排序不用它，理由见上）
     }
+    # 只有订单关注回访才带这个字段；普通消息不写，避免索引里全是空值
+    if watch_action_no:
+        document["watch_action_no"] = watch_action_no
 
     # 获取全局的HistoryMongoTool实例，使用单例模式
     mongo_tool = get_history_mongo_tool()

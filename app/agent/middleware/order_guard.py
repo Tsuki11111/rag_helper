@@ -32,6 +32,7 @@ ORDER_TOOL_NAMES = {
     "prepare_urge_refund",
     "prepare_urge_shipments",
     "prepare_urge_refunds",
+    "watch_order",
 }
 
 # 订单 / 发货意图词：出现任意一个就认为用户在问订单或催办

@@ -1156,6 +1156,21 @@ Java 在 prepare 内校验订单归属、状态与 10 分钟冷却后，立即�
 `POST /internal/agent/actions/urge-refund/send`，Java 重新校验仍为 `REFUNDING` 后落库。
 **2026-12-06 起新流程不再触发本图**，催退款改为直接写平台通知。详见 HANDOFF §3.64。
 
+**订单进展关注（M32，2026-12-06）**：`watch_order(order_no, event="SHIPPED")` 调 Java
+`POST /internal/agent/watches`，`event` 支持 `SHIPPED`（发货）/ `REFUNDED`（退款完成），
+中文「发货 / 退款到账」会先归一；用户 / 会话只来自工具票据，低风险、免确认。
+催办工具成功后 Java 会自动建关注，结果里的 `result.followUp=true` 让工具在返回文案中
+提示「系统已自动关注，不要再调 watch_order」；只有用户明确说「发货了 / 退款到账告诉我」
+且本轮没有催办时，模型才调 `watch_order`。主提示明确它只是订阅状态，不代表已催商家，
+不承诺具体时效，也不声称自己会定时查询或轮询订单。
+
+Java 在订单状态提交后经 gRPC metadata `x-agent-internal-event: order-watch-fired`
+触发回访。`runtime/internal_events.py` 路由到
+`tools/order/graphs/watch_fired.py::run_order_watch_fired`：不跑模型、不写用户消息，
+按 payload 的订单号 / 商品名 / 物流单号 / 退款金额用固定模板写一条 assistant 历史；
+`chat_message.watch_action_no`（sparse 索引）做幂等，同一次关注重复投递只保留一条。
+事实只来自 Java 快照，模型不参与，避免编造物流或金额；联调见 HANDOFF §3.159。
+
 **导购与商品卡（M11–M13）**：导购工具 `search_products`（2026-12-05 起主 agent 直连）先走
 Java 目录接口（关键词 / 分类 / 价格 / 排序），关键词结果不足时用 `semantic_index`
 （DashScope embedding + 内存余弦，TTL 300 秒，相对阈值）回退。工具把商品卡推进

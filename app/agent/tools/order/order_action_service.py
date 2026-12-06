@@ -27,6 +27,18 @@ URGE_FOLLOWUP_HINT = (
     "再站在用户角度真诚安抚、交代后续；不要只报状态，不承诺具体时效或补偿。"
 )
 
+# 订单关注（M32）：用户明确说「发货了告诉我 / 退款到账告诉我」时使用。
+# 关注由 Java 保存，订单状态变化后系统会主动写一条回访消息；agent 不轮询。
+WATCH_FOLLOWUP_HINT = (
+    "关注提示：系统会在订单状态变化后主动回访用户。回复时说明已经帮用户留意，"
+    "不要承诺具体时间，也不要说自己会定时查询或轮询订单。"
+)
+
+WATCH_EVENT_LABELS = {
+    "SHIPPED": "发货",
+    "REFUNDED": "退款完成",
+}
+
 
 class OrderActionService:
     def __init__(self, call_fn: OrderGateway | None = None):
@@ -214,12 +226,13 @@ class OrderActionService:
         if status != "SUCCEEDED":
             return f"催发货没有发送成功（动作状态：{status or '未知'}），请稍后重试。"
         summary = (data or {}).get("summary") or {}
+        followup_note = self._auto_watch_note(data)
         return (
             "已直接给商家发送催发货平台通知（无需用户确认）。\n"
             f"订单 {summary.get('orderNo') or no}，"
             f"店铺 {summary.get('merchantName') or '未知'}，"
             f"当前状态 {summary.get('statusLabel') or '未知'}。\n"
-            f"{URGE_FOLLOWUP_HINT}")
+            f"{URGE_FOLLOWUP_HINT}{followup_note}")
 
     def prepare_urge_refund(self, order_no: str) -> str:
         """催退款：校验通过后 Java 立即给商家发平台通知，不再需要用户确认。"""
@@ -237,13 +250,63 @@ class OrderActionService:
         if status != "SUCCEEDED":
             return f"催退款没有发送成功（动作状态：{status or '未知'}），请稍后重试。"
         summary = (data or {}).get("summary") or {}
+        followup_note = self._auto_watch_note(data)
         return (
             "已直接给商家发送催退款平台通知（无需用户确认）。\n"
             f"订单 {summary.get('orderNo') or no}，"
             f"店铺 {summary.get('merchantName') or '未知'}，"
             f"当前状态 {summary.get('statusLabel') or '未知'}，"
             f"退款原因 {summary.get('refundReason') or '未填写'}。\n"
-            f"{URGE_FOLLOWUP_HINT}")
+            f"{URGE_FOLLOWUP_HINT}{followup_note}")
+
+    def watch_order(self, order_no: str, event: str = "SHIPPED") -> str:
+        """关注订单进展：发货 / 退款完成后由系统主动回访，不需要用户确认。"""
+        no = (order_no or "").strip()
+        if not no:
+            return "请提供要关注的订单号。"
+        target = self.normalize_watch_event(event)
+        if target is None:
+            return "关注目标只支持发货（SHIPPED）或退款完成（REFUNDED）。"
+        if target == "SHIPPED":
+            precheck = self.precheck_order_status(no, URGE_SHIPPABLE_STATUSES, "关注发货")
+            action_cn = "发货"
+        else:
+            precheck = self.precheck_order_status(no, URGE_REFUNDABLE_STATUSES, "关注退款")
+            action_cn = "退款完成"
+        if precheck:
+            return precheck
+
+        data, error = self._call("/internal/agent/watches",
+                                 {"orderNo": no, "event": target})
+        if error:
+            return error
+        view = data if isinstance(data, dict) else {}
+        return (
+            f"已为订单 {view.get('orderNo') or no} 设置{action_cn}关注，"
+            "订单状态变化后系统会在这里主动告诉用户；关注 7 天内有效。\n"
+            f"{WATCH_FOLLOWUP_HINT}")
+
+    @staticmethod
+    def normalize_watch_event(event: str | None) -> str | None:
+        """把模型可能传的中文 / 小写目标状态收敛成 SHIPPED / REFUNDED。"""
+        value = (event or "").strip()
+        upper = value.upper()
+        if value in ("发货", "发货后") or upper in ("SHIPPED", "SHIP"):
+            return "SHIPPED"
+        if value in ("退款", "退款完成", "退款到账") or upper in ("REFUNDED", "REFUND"):
+            return "REFUNDED"
+        return None
+
+    @staticmethod
+    def _auto_watch_note(data: dict | None) -> str:
+        """催办成功时 Java 会自动建关注；把这件事告诉模型，避免它再调 watch_order。"""
+        if not isinstance(data, dict):
+            return ""
+        result = data.get("result")
+        if not isinstance(result, dict) or not result.get("followUp"):
+            return ""
+        return ("\n系统已自动关注这笔订单：发货 / 退款完成时会主动回访，"
+                "不要再调用 watch_order，也不要承诺具体时间。")
 
     @staticmethod
     def clean_order_nos(order_nos: str | list[str] | tuple[str, ...]) -> list[str]:
