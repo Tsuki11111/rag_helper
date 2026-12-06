@@ -5851,6 +5851,24 @@ Java 侧已改为在 prepare 内直接发送，旧的 `urge-*-confirmed` 内部�
 trace 为「查询订单 → 通知商家催发货」，模型定位到订单 842（HUAWEI MateBook B3-420，PAID），
 动作 `a5560095…` 直接 `SUCCEEDED`，final 按回访话术回复（说明已通知商家 + 共情 + 后续）。
 
+### 3.159 设计：订单进展关注与主动回访（M32，2026-12-06）
+
+**背景**：Java 侧新增订单进展主动回访（ItsMyGo requirements §2.19 / architecture D57），
+用户催办过或明确说「发货了 / 退款到账了告诉我」后，订单状态变化要由买小购主动回访。
+**本次只做设计，未改代码。**
+
+**设计**
+- 新增 `watch_order(order_no, event)` 工具：调 Java `POST /internal/agent/watches`，
+  `event ∈ SHIPPED / REFUNDED`；用户 / 会话取自工具票据，低风险、免确认。
+  催办成功后 Java 自动建关注，agent 不需要重复调；只有用户明确要求「告诉我」且未催办时调。
+- Java 订单状态提交后经现有 `x-agent-internal-event` 触发 `order-watch-fired`；
+  agent 不进模型、不写用户消息、不调工具，按 payload 订单快照用固定模板写一条
+  assistant 历史。事实只来自快照，不承诺时效 / 补偿。
+- 不新增 gRPC RPC / proto 字段；关注生命周期、幂等、过期、删除会话取消都在 Java。
+- 契约细节见 requirements §2.43 / architecture D49；Java 侧见 ItsMyGo D57。
+
+**下一步**：按设计实现工具、内部事件模板与提示词约束，补单测；与 Java 同版本联调。
+
 ## 4. 已知陷阱（踩过的坑，务必注意）
 
 

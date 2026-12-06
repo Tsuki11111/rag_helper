@@ -194,6 +194,7 @@ expires_in_seconds, meta}`），`ConverseRequest.form_result{form_id, values}` �
 | agent → Java | `POST /internal/agent/orders/query` | 查当前用户订单（含物流摘要，无 PII） |
 | agent → Java | `POST /internal/agent/catalog/products`、`GET /internal/agent/catalog/all|categories` | 商品目录 / 分类 |
 | agent → Java | `POST /internal/agent/actions/order|refund|urge-shipment|urge-refund`（及对应 `/send`） | 准备草稿 / 执行发送 |
+| agent → Java | `POST /internal/agent/watches` | 建立订单进展关注（M32；`{orderNo, event}`，用户 / 会话取自票据） |
 
 **身份**：Java 每次 `Converse` 签发短期票据（Redis，10 分钟，须 ≥ gRPC deadline 240s），
 经 metadata `x-agent-tool-ticket` 下发；工具回调带回 `X-Agent-Ticket`。
@@ -206,6 +207,9 @@ agent 工具 prepare（只生成草稿，不执行） → Java 落 agent_actions
   → 用户在 Java 聊天卡片确认 → Java 按服务端快照执行（参数全部来自快照，agent 无法指定用户/金额）
   → Java 触发内部事件（urge-shipment-confirmed / urge-refund-confirmed / order-confirmed）
   → agent 执行图：调 Java 发送工具（或直接生成回复）→ 写一条 assistant 历史
+
+订单关注（M32）：Java 在订单状态提交后触发内部事件 order-watch-fired
+  → agent 不进模型，按 payload 订单快照模板生成回访 → 写一条 assistant 历史
 ```
 
 **红线**：工具返回文本必须写明「尚未下单 / 尚未提交 / 草稿已生成」；模型不许声称已执行。
@@ -232,6 +236,7 @@ agent 工具 prepare（只生成草稿，不执行） → Java 落 agent_actions
 | RAG 图内 HITL 退役，改为返回候选 | 主 agent 对话承接确认 | 查询侧确认卡片相关能力整体退场，导入侧检查点照旧 |
 | 检索图内加有界自纠正循环 | 修复「一次检索定生死」 | 尾延迟与成本上升，靠轮次/预算/守卫三重上限兜住；默认关闭 |
 | 写操作只 prepare + 用户确认 + Java 执行 | 资损风险不在模型手里 | 多一套 `agent_actions` 状态机与内部事件通道 |
+| 订单关注由 Java 事件驱动、agent 只写模板回访 | agent 不轮询订单；事实与关注生命周期都在 Java | 回访话术固定、不自由生成；多一层内部事件与模板维护 |
 | 单个实例 | 大幅简化分布式问题 | SSE 队列与任务状态尚不支持多 worker；扩容前要还债 |
 | 知识库全平台共享一份 | 不重建 Milvus/Neo4j/MinIO | 隔离对象只剩「人的痕迹」：会话、账本、运行记录 |
 | 可选组件统一可配置关闭 | 环境轻量、故障可控 | 「配置跳过」与「降级故障」必须语义上分清（`degraded` 标记） |
@@ -244,7 +249,7 @@ agent 工具 prepare（只生成草稿，不执行） → Java 落 agent_actions
 
 ---
 
-## 6. 决策记录（D1–D48）
+## 6. 决策记录（D1–D49）
 
 > 原 `docs/decisions-evolution.md` 已并入本节。现状备注截至 2026-11-05。
 
@@ -298,6 +303,7 @@ agent 工具 prepare（只生成草稿，不执行） → Java 落 agent_actions
 | D46 | **测试代码与生产代码彻底分离：`app/` 不含 `_check_*` / 非入口 `__main__`，全部 pytest；历史用例迁 `tests/regression/`，手工联调迁 `scripts/dev/`** | Python 的 `app/` + `tests/` 已等价 Java 的 `src/main` + `src/test`，真正的问题是 51 个 `_check_*`（约 2346 行）和 50 个 `__main__` 块（约 1462 行）内嵌在生产模块里；`app/core/regression.py` 又是第二套 runner，CI 要双跑。做法是机械搬迁：保留原 docstring、事故注释和「空列表 = 通过」契约；测试目录**不镜像 `app/`**，避免目录重构时连带移动测试文件；守卫用例禁止新增内嵌测试。D41/D42 的「双入口、随触达迁移」由本条收口 | 2026-12-05 落地；pytest **230 passed / 30 skipped**，`pytest -m regression` **44 passed / 8 skipped**；删除 `app/core/regression.py`；CI 只跑 pytest；手工块在 `scripts/dev/` |
 | D47 | **单 Agent 下的 `app/agent/` 按运行时角色切分：`api / tools / runtime / memory / context / common / main_agent.py`，不再按「子智能体 / 能力包」划分；`tools/<域>/` 承载工具完整实现，内部不再复制 `api/application/domain/infrastructure` 四层骨架** | D45 去掉 subagent 后，`capabilities/` 只是 `subagents/` 的改名，四个包仍是四套「小应用」骨架；单 agent 下它们只是工具域的实现细节，不是独立应用。顶层按角色切，读者才能从目录直接看出请求链路。工具按业务域包在 `tools/` 下，但不再为每个域复制四层骨架；本轮 ContextVar 单独放 `context/`（有 set/reset 生命周期，不能埋进无状态的 `common/`），跨轮持久状态放 `memory/`，票据身份下沉 `app/core/tool_context.py`，修掉 `app/clients` 反向依赖 agent 的倒挂。测试目录仍不镜像 app（D46） | 2026-12-05 分三增量落地（`faf740a` / `9a529be` / `9fb06cb`）：顶层迁移 → 骨架折叠 + context/common 下沉 → memory/forms/main_agent 拆分；收尾把 `main_agent.py` 提到 `app/agent/` 顶层；`main_agent.py` 1052 → 268 行；pytest **232 passed / 30 skipped**，`-m regression` **44 passed / 8 skipped**；依赖方向 `api → main_agent → runtime → tools → memory`，`context` / `common` 为叶子层 |
 | D48 | **全量框架化：工具 `@tool` + `args_schema`、上下文 `context_schema` / `ToolRuntime`、产物 artifact、流 `astream` + middleware、记忆 checkpointer + `SummarizationMiddleware`、表单 `interrupt()` / resume；保留票据、写确认、Trace 脱敏、暂停/墙钟与 `ToolError` 语义** | 主 agent 目前只用 `create_agent` 的 model↔tools 循环，流消费、上下文、收集器、表单、记忆全是自研等价实现；框架原语在工具契约、恢复、摘要上更成熟，用户明确要求全面配合框架并允许契约变更。D45 的取舍是「控制面不交给框架」，本决策只推翻这一层，不改变「主 agent 唯一嘴」与 Java 写操作红线 | 2026-12-05 启动，Phase 1–7 分阶段落地。Phase 1–3 外部契约不变；Phase 4 接 checkpointer + 摘要；Phase 5 表单在内部改用 `interrupt()` / `Command(resume=...)`，**外部 Converse / FormResult 契约保持不变**（只更新 proto 注释与实现文档），Java 无需新增 RPC；checkpointer 用现有 `MongoDBSaver`（7 天 TTL + 内存降级），`chat_message` 保留为持久展示投影；评测 `full×3` 为硬门禁 |
+| D49 | **订单进展关注采用「Java 事件 + agent 固定模板回访」**：新增 `watch_order` 工具（调 Java `POST /internal/agent/watches`，低风险免确认）；Java 订单状态提交后经现有 `x-agent-internal-event` 触发 `order-watch-fired`，**不新增 gRPC RPC / proto 字段**；事件不进模型、不写用户消息、不调工具，按 payload 订单快照生成固定买小购话术并写 assistant 历史；写入以 `watchActionNo` 幂等，重复事件只保留一条消息；订单意图守卫把 `watch_order` 纳入已执行工具集合 | 关注的生命周期、订单事实与幂等都在 Java，agent 不应自己轮询订单；内部事件通道已有票据与归属校验，复用它比新增 RPC 便宜；回访内容必须只来自快照，固定模板比自由生成更可控，也避免模型编造物流 / 金额；工具只表达用户「告诉我」的意图，不参与状态判断 | 设计完成（2026-12-06），待实现 |
 
 **三条业务红线**（做任何业务工具 / 子图时都成立）：
 1. LLM / RAG **永远不直接写业务库**——只能「提议动作」，由 Java 校验并执行；
@@ -319,6 +325,7 @@ agent 工具 prepare（只生成草稿，不执行） → Java 落 agent_actions
 | 商品语义索引在内存（TTL 300s） | 商品量大后内存与刷新成本上升 | 到时迁 Milvus |
 | 图谱排序只是近似 | df 反映抽取覆盖度而非真实词频 | 精度由下游重排兜住 |
 | 图片 URL 默认 `127.0.0.1` | 浏览器不在本机时图裂 | 内网部署需改 `RAG_MINIO_PUBLIC_ENDPOINT` 并重写存量 URL |
+| 订单关注不轮询 | agent 只在 Java 事件到达时写回访；漏发由 Java 扫描兜底 | 多实例 / 事件可靠投递由 Java 侧负责，本仓库不引入调度器 |
 
 ---
 

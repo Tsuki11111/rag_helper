@@ -1046,6 +1046,66 @@ Phase 7（全量验证与评测）待做。
 Summarization 改变长会话上下文与成本；interrupt/resume 需要 Java 同版本；delta 实时化可能
 造成 UI 闪烁（先默认关闭，前端验证后再开）。
 
+### 2.43 订单进展关注与主动回访（M32，2026-12-06 定）
+
+**背景**：主 agent 目前只在用户当轮提问时查询订单；用户催过发货 / 退款后，商家真正发货、
+退款完成时，用户不回到会话就不知道进展。ItsMyGo 侧新增「订单进展主动回访」（其
+requirements §2.19 / architecture D57），agent 侧需要提供两件事：**建立关注的工具**，
+以及**收到订单状态事件后把回访写入会话**。
+
+**范围**：
+
+- **工具 `watch_order(order_no, event)`**：`event ∈ SHIPPED / REFUNDED`。工具调 Java
+  `POST /internal/agent/watches`，Java 按票据用户校验订单归属、当前状态与去重后落
+  `agent_actions(ORDER_WATCH)`；会话 id 取自工具票据，模型不能指定。
+  这是低风险只读动作，**不需要用户二次确认**。订单意图守卫的「本轮已执行订单工具」
+  集合同步加入 `watch_order`，避免用户说「发货了告诉我」时被误判为未查单。
+- **自动关注**：催发货 / 催退款成功后由 Java 自动建立关注，agent **不需要**再调
+  `watch_order`；只有用户明确说「发货了告诉我 / 退款到账告诉我」且本轮没有催办时，
+  才调用该工具。工具返回「已关注」或事实说明，不让模型声称做了未做的事。
+- **主动回访**：Java 在订单状态提交后经现有 gRPC metadata 事件 `order-watch-fired`
+  调用 agent；agent **不进模型、不写用户消息、不调工具**，按 payload 中的订单快照
+  （订单号、商品、状态、物流单号 / 退款金额）用固定买小购话术写一条 assistant 历史。
+  事实只来自 payload，不承诺时效 / 补偿，不猜测商家行为。写入以 `watchActionNo` 幂等：
+  同一关注重复收到事件时只保留一条消息（先查后写 / 命中则跳过），避免 Java 重试导致重复。
+- **不轮询**：agent 不自己定时查订单，也不维护关注状态；关注的生命周期、过期、去重、
+  删除会话取消都在 Java 侧。
+- **失败语义**：工具调用失败返回可读字符串（订单不存在 / 已发货 / 状态不允许 / 服务
+  暂不可用），模型据此如实回复；内部事件写入失败由 Java 侧重试 / 失效，不在 agent 内重试。
+
+**自主性边界**：本期不是让模型无约束地计划 / 执行，而是把「追踪订单」从提示词里的固定
+步骤改成事件订阅——模型决定是否催办 / 是否关注，Java 决定订单状态事实、是否放行与何时
+回访。后续要扩展更通用的计划 / 反思，仍复用工具白名单、票据与写操作确认边界。
+
+**验收标准**：
+
+1. 用户说「发货了告诉我」且未催办 → 模型调 `watch_order`，Java 建立一条待触发关注，
+   工具返回「已关注」类文案；模型不声称已经发货或已经退款。
+2. 订单已发货 / 已退款 / 已取消 / 状态不允许 → 工具返回事实说明，不建立关注；
+   模型不编造关注成功。
+3. Java 触发 `order-watch-fired` → `chat_message` 新增一条 assistant 消息，含订单号、
+   商品与状态；不新增 user 消息，不产生模型调用与工具调用。
+4. 同一事件重复触发 → Java 侧只投递一次；agent 侧即使收到重复事件，也按
+   `watchActionNo` 幂等（已存在则跳过），不重复写消息。
+5. 催办成功后模型不会重复调 `watch_order`；用户问「你会一直盯着吗」时按 7 天关注期与
+   「有结果会在会话里告诉您」如实回答，不承诺无限期跟踪。
+6. 单元测试覆盖工具参数 / 失败返回、内部事件模板与不写用户消息、提示词约束；
+   全量 pytest 与 regression 通过。
+
+**范围外**：agent 自己定时轮询订单、物流轨迹逐节点推送、售后单进度关注、主动替用户催办、
+让模型自由生成订单事实、新增 gRPC RPC / proto 字段。
+
+**自评审（2026-12-06）**：
+
+- 复用现有通道：写操作走既有 `/internal/agent/**` 票据体系，回访走既有
+  `x-agent-internal-event`，不新增 gRPC RPC、不改 proto。
+- 事实边界：关注状态与订单事实都在 Java；agent 只表达用户意图（`watch_order`）和
+  写模板回访，不参与状态判断，避免模型编造发货 / 退款。
+- 与既有提示词约束不冲突：催办免确认、每轮查单、回访话术保持；`watch_order` 是
+  在「查单 / 催办」之后的补充，不替代本轮 `query_orders`。
+- 范围收敛：只做发货 / 退款完成两个状态，不做物流轨迹与售后单；多实例可靠投递由
+  Java 侧扫描兜底，不在本仓库引入调度器。
+
 ## 3. 非功能需求（NFR）
 
 ### 3.1 延迟与吞吐
@@ -1131,6 +1191,8 @@ Summarization 改变长会话上下文与成本；interrupt/resume 需要 Java �
 | 要分的东西 | 只有「人」的痕迹：主 agent 会话、账本、运行记录 |
 | 不做 | 不动 Milvus / Neo4j / MinIO；不给上传加 `user_id` |
 | 工具回调 | agent → Java 内网 HTTP + JSON；请求体只有业务参数，**没有 userId** |
+| 订单关注 | 新增 `POST /internal/agent/watches`（`{orderNo, event}`）；用户与会话取自工具票据；Java 校验归属 / 状态 / 去重并落 `ORDER_WATCH`，7 天过期 |
+| 主动回访 | 内部事件 `order-watch-fired` 复用 `x-agent-internal-event`；agent 不进模型，按订单快照模板写 assistant 历史，不写用户消息 |
 | 票据 | Java 每次 `Converse` 签发短期票据（Redis 10 分钟），metadata `x-agent-tool-ticket` 下发，回调时带回 `X-Agent-Ticket`；**模型不参与身份** |
 | 写操作 | agent 只 `prepare`；Java 落 `PENDING_CONFIRM` 快照；用户确认后 Java 执行；确认接口只收 `actionNo` |
 | 商品卡 | `FinalEvent` / `HistoryMessage` 增加 `ProductCard`；模型只选筛选参数，不写 SQL |
