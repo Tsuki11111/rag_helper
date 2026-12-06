@@ -1019,6 +1019,18 @@ metadata 写进 `additional_kwargs.grounding`；`_execute_turn` 只取 metadata�
 `stream_consumer` 删除 `fact_ledger` 参数与 tool_call_id 映射。`answer_reconcile`、
 `usage_context` 与 collectors 仍留在 runner / ContextVar（理由见 HANDOFF §3.151）。
 
+**导购强制检索兜底（2026-12-06）**：`ShoppingSearchGuardMiddleware` 用 `wrap_model_call`
+在导购意图（推荐 / 购买 / 价格 / 库存 / 序号选择）下检查本轮有没有检索：
+- 模型第一跳（或工具轮之后）既没调用 `search_products` / `semantic_search_products`，
+  又准备直接作答时，把这次生成作废，在**本次模型请求**末尾追加一条强指令重问一次
+  （指令不写进会话状态、不落检查点，每次调用最多重试一次）；
+- 本轮已经检索过、或已经生成 `prepare_*` 草稿时直接放行，避免打断订单流程；
+- 使用 / 售后 / 订单 / 政策类问题不触发（关键词排除）。
+
+来由见 HANDOFF §3.153：DeepSeek 官方 API 忽略 `tool_choice`（`"required"` 与具名
+函数都返回空 tool_calls），模型在历史已有商品时会跳过检索；终稿接地只认本轮工具
+返回，于是商品句子被删成「资料未覆盖」。
+
 `search_product_kb` 的契约：
 
 - 入参 `query: str`（用户原话 + 已知型号，越具体越好）；

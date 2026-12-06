@@ -5654,6 +5654,46 @@ LangChain 校验会把 `items` 每行转成 `_OrderItem` **Pydantic 模型实例
 `CREATE_ORDER / PENDING_CONFIRM` 草稿（productId=1734、skuId=156、数量 1、默认地址）；
 全量 pytest **278 passed**。
 
+### 3.153 修复：推荐商品时回答「本轮资料未覆盖」（2026-12-06）
+
+**现象**：用户问「你好，帮我推荐几款路由器」，买小购回答「本轮资料未覆盖具体路由器
+型号、价格、库存和适用场景，我无法确认可推荐的产品……」。平台实际有 6 款在售路由器，
+导购工具链路正常。
+
+**根因**（会话 `5782195d20bc42f9867b6c721fbe7652`，`query_runs` + `chat_message.trace`）：
+
+1. 12:06:54 那轮 **trace 里没有任何工具步骤**：模型直接拿历史消息里的商品名称 / 价格 /
+   型号作答，没有调用 `search_products`（历史里 11:38 推荐过、11:40「1」也答过商品）。
+2. 终稿接地只认**本轮**工具返回（`GroundingMiddleware._fact_ledger` 取最后一条用户消息
+   之后的 ToolMessage）。没有本轮台账 → `deterministic_issues=6`（4 个价格 + 2 个型号）
+   → LLM 校验/修复后整段商品介绍被判无依据 → 用户看到「资料未覆盖」。
+3. 诱因叠加：11:38 那轮用户点暂停；11:40「1」直接 `prepare_order`，没重搜；12:06 先
+   遇到一次 DeepSeek `APIConnectionError`，重试那轮模型跳过了检索。
+
+**为什么提示词不够**：`prompts/main_agent.prompt` 已写明「先搜再问 / 每轮必须重搜」，
+但同一会话重放仍时搜时不搜。DeepSeek 官方 API 实测忽略 `tool_choice`：
+`tool_choice="required"` 与具名 `{"type":"function","function":{"name":"search_products"}}`
+都返回 `tool_calls: []` —— 不能靠框架强制工具选择。
+
+**改动**：
+- `prompts/main_agent.prompt` 导购段：先搜再问（硬性顺序）、每轮推荐必须重新搜、
+  历史商品不作本轮依据、序号/指代选择先重搜拿 skuId、画像可选不阻塞检索。
+- 新增 `app/agent/middleware/shopping_guard.py` 的 `ShoppingSearchGuardMiddleware`
+  （`wrap_model_call`，同步 + 异步）：导购意图下，模型第一跳或工具轮之后没调用
+  `search_products` / `semantic_search_products` 就想作答时，把这次生成作废，
+  在本次模型请求末尾追加一条强指令重问一次（只改请求、不落检查点，每次调用最多一次）。
+  本轮已检索过、或已生成 `prepare_*` 草稿时放行；使用 / 售后 / 订单 / 政策问题不触发。
+- 新增 `tests/unit/test_shopping_search_guard.py`：意图判定、重试/放行、异步版本，
+  以及用 `create_agent` + 脚本化假模型验证重试在真实图里生效。
+
+**验证**：
+- 单元测试 158 passed、regression 123 passed（`tests/unit` + `tests/regression`）。
+- 联合栈重放问题会话 4 次：每轮 trace 都有「查询在售商品」，final 带 4 张商品卡；
+  新会话「推荐路由器」→「1」/「第二款」：都先「查询在售商品」再「整理下单草稿」。
+- 这几次实跑模型都主动检索了（新提示词生效），兜底中间件由脚本化模型的
+  `create_agent` 集成用例覆盖；线上日志出现 `[shopping_guard] 导购意图未检索即作答`
+  即表示兜底真的触发。
+
 ## 4. 已知陷阱（踩过的坑，务必注意）
 
 
