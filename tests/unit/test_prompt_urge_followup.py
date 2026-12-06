@@ -8,6 +8,8 @@ def test_main_prompt_requires_urge_followup():
     assert "站在用户角度共情安抚" in text
     assert "不承诺具体时效" in text
     assert "不逐单重复安抚" in text
+    assert "催办没成功时" in text
+    assert "不要猜商家接下来会怎么处理" in text
 
 
 def test_tone_guide_has_urge_followup_template():

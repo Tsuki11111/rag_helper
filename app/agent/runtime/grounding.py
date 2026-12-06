@@ -40,7 +40,7 @@ LONG_ID_RE = re.compile(r"(?<![A-Za-z0-9-])(?=[A-Za-z0-9-]{10,}(?![A-Za-z0-9-]))
 MODEL_RE = re.compile(r"(?<![A-Za-z0-9-])[A-Za-z]{2,}[- ]?\d{2,}[A-Za-z0-9-]*(?![A-Za-z0-9-])")
 URL_RE = re.compile(r"https?://[^\s)]+")
 
-FALLBACK_UNCOVERED = "本轮资料未覆盖这部分，无法确认。"
+FALLBACK_UNCOVERED = "这部分我暂时没法确认，建议以平台页面显示为准。"
 
 def _norm(text: str) -> str:
     text = nfkc_casefold(text)

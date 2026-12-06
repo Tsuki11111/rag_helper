@@ -1423,10 +1423,13 @@ agent.stream({"messages": messages},
 - **LLM 校验**：确定性核对命中高风险 token 时**必须**校验（不受工具返回长度限制，
   否则短返回会漏掉改价）；未命中时，只有台账里存在实质工具返回（≥80 字符）且
   回复 ≥120 字才调 `deepseek-flash`。要求逐句标 unsupported；价格/库存/订单/物流/
-  状态/时效/型号能力算 critical，外观与建议算 minor；用户原话里的事实算有依据。
+  状态/时效/型号能力算 critical，外观与建议算 minor；用户原话里的事实算有依据；
+  平台允许的服务流程表述（商家处理后会通过平台通知、订单页能看到进展、请稍后再试）
+  不算事实性内容，但具体时效 / 补偿承诺 / 商家行为断言仍要标出。
 - **一次修复**：有 unsupported 时只按台账重写一次，保留核心结论、图号、商品链接
-  `/product/{productId}`、草稿/确认卡片和语气，删除或降级无依据内容；修复失败则
-  确定性地删掉含高风险 token 的句子，全删光时回「本轮资料未覆盖这部分，无法确认」。
+  `/product/{productId}`、草稿/确认卡片和语气，优先整句删除无依据内容，删除会缺结论时
+  才自然说明「这部分我暂时没法确认，建议以平台页面显示为准」；修复失败则确定性地删掉
+  含高风险 token 的句子，全删光时回同一句自然话术。
 - **fail-open**：开关默认开；校验/修复异常、整轮预算不足（<10 秒）时保留原文，只把
   `error/skipped` 写进 `query_runs.grounding`。metadata 含
   `checked/verifier_used/repair_used/deterministic_issues/unsupported/remaining_issues/model`，
