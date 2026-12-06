@@ -30,6 +30,7 @@ from langchain.agents.middleware.types import ToolCallRequest
 from app.agent.context import TurnContext
 from app.agent.middleware import (
     GroundingMiddleware,
+    OrderIntentGuardMiddleware,
     ShoppingSearchGuardMiddleware,
     TraceToolMiddleware,
 )
@@ -134,6 +135,8 @@ def build_main_agent(checkpointer=None):
         TraceToolMiddleware(),
         # 导购意图下「没检索就直接回答」重问一次（DeepSeek 不支持 tool_choice 的兜底）
         ShoppingSearchGuardMiddleware(),
+        # 订单 / 催发货意图下「没查本轮订单就直接回答」重问一次
+        OrderIntentGuardMiddleware(),
         # 主 agent 循环结束后做终稿接地（after_agent；fail-open）
         GroundingMiddleware(),
     ]
