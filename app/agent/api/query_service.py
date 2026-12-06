@@ -27,9 +27,8 @@ from app.clients.mongo_history_clients import (
     get_session_owner,
     list_sessions,
 )
-from app.clients.mongo_run_clients import get_query_run_tool
 from app.clients.mongo_user_clients import ROLE_ADMIN
-from app.clients.mongo_checkpoint_clients import KIND_MONGO, get_checkpointer
+from app.clients.mongo_checkpoint_clients import delete_session_checkpoints
 from app.core.logger import logger
 from app.core.request_context import new_trace_id
 from app.utils.auth_utils import clear_session_cookie, current_tenant, set_session_cookie
@@ -478,42 +477,8 @@ async def get_history(session_id: str, limit: int = 50,
 
 
 def _delete_session_checkpoints(session_id: str) -> int:
-    """
-    删掉某个会话留下的检查点，返回删了几个线程（**尽力而为，不抛异常**）
-
-    **为什么要专门做这件事**：主 agent 的检查点按 `session_id`（thread_id）存；
-    导入图/评测仍按 `run_id` 存。删会话要同时清这两类，否则只能等 7 天 TTL 回收。
-    `query_runs` 里有 `(session_id → trace_id)`，可以反查旧的按 run_id 线程。
-
-    **依赖「每轮都写运行记录」**：收尾的四条分支（正常 / 暂停 / 中断 / 异常）都会写，
-    所以不漏；但**运行记录上线之前**跑过的会话查不到，那些仍只能靠 TTL。
-    """
-    try:
-        trace_ids = [
-            r.get("trace_id")
-            for r in get_query_run_tool().collection.find({"session_id": session_id}, {"trace_id": 1})
-            if r.get("trace_id")
-        ]
-        saver, kind = get_checkpointer()
-        if kind != KIND_MONGO:
-            return 0        # 内存版 saver 本来就不跨进程，没有需要清的东西
-        deleted = 0
-        try:
-            saver.delete_thread(session_id)   # 主 agent：thread_id = session_id
-            deleted += 1
-        except Exception as e:
-            logger.warning(f"[{NODE_NAME}] 删除会话检查点失败（忽略）：{session_id}：{e}")
-        for trace_id in trace_ids:
-            try:
-                saver.delete_thread(trace_id)
-                deleted += 1
-            except Exception as e:
-                logger.warning(f"[{NODE_NAME}] 删除检查点失败（忽略）：{trace_id}：{e}")
-        return deleted
-    except Exception as e:
-        # 清检查点失败不该让「清空历史」这个操作失败：历史已经清了，这点残留有 TTL 兜底
-        logger.warning(f"[{NODE_NAME}] 清理会话检查点失败（忽略）：{e}")
-        return 0
+    """兼容旧调用点的薄委托；实现见 `app.clients.mongo_checkpoint_clients`。"""
+    return delete_session_checkpoints(session_id)
 
 
 

@@ -5694,6 +5694,54 @@ LangChain 校验会把 `items` 每行转成 `_OrderItem` **Pydantic 模型实例
   `create_agent` 集成用例覆盖；线上日志出现 `[shopping_guard] 导购意图未检索即作答`
   即表示兜底真的触发。
 
+### 3.154 会话隔离确认与删除会话 RPC（2026-12-06）
+
+**背景**：用户反馈「在新会话里提问，模型却用了上一会话的商品」，要求确认
+「会话内多轮共享上下文、不同会话之间没有记忆」，并新增删除会话。
+
+**核查结论：后端本来就没有跨会话记忆。**
+- 主 agent 检查点 `thread_id = session_id`，同一会话 n 轮共享；超长会话由
+  `SummarizationMiddleware` 压缩（40 条触发、保留 20 条），仍属同一会话。
+- 跨会话靠 `chat_message.user_id` + `chat_session` 归属 + `ensure_session_owner`；
+  ListSessions / GetHistory 按 metadata 的 `x-user-id` 过滤；Java `agent_sessions` 再过滤。
+- 看到「跨会话记忆」有两个真实诱因：
+  1. **前端**（ItsMyGo `AgentChatPanel.vue`）`onMounted` 自动恢复最近会话，且「新会话」
+     状态不跨路由保持 → 离开 `/agent` 再回来输入又落进旧会话。ItsMyGo 侧已用
+     localStorage `its-my-go:agent-session-new:<userId>` 标记修复。
+  2. 「我刚才让你推荐什么了」这类**回忆问题**含「推荐」，被 `ShoppingSearchGuardMiddleware`
+     当成导购意图强制检索商品（query_runs 有 products），看起来像记得别的会话。
+
+**改动**
+- `app/agent/middleware/shopping_guard.py`：新增 `_RECALL_RE`（匹配「刚才/上一轮…说了什么」
+  「聊过什么」），在导购判定里**先于** `_OTHER_TERMS` / `_SHOPPING_TERMS` 排除；
+  「你刚才推荐的路由器多少钱」仍算导购（问的是商品本身，要重新检索）。
+- `prompts/main_agent.prompt` 事实纪律：回忆问题只依据**本会话**历史回答，
+  没有记录就如实说「这是本会话的第一条消息」，不为回忆问题去检索商品。
+- 新 gRPC RPC（additive，两仓库 proto 同步）：
+  ```proto
+  message DeleteSessionRequest { string session_id = 1; }
+  message DeleteSessionReply { bool deleted = 1; }  // 会话本来没消息时 false（幂等）
+  rpc DeleteSession (DeleteSessionRequest) returns (DeleteSessionReply);
+  ```
+  `grpc_service.DeleteSession`：`ensure_session_owner`（越权 PERMISSION_DENIED）→
+  `clear_history(session_id)` → `delete_session_checkpoints(session_id)`。
+- `mongo_history_clients.clear_history` 现在**同时删 `chat_session` 归属行**
+  （只删消息会留下孤儿归属行）。
+- 检查点清理从 `query_service._delete_session_checkpoints` 迁到
+  `app/clients/mongo_checkpoint_clients.py` 的 `delete_session_checkpoints`；
+  `query_service` 留同名薄委托，`tests/regression/test_query_service_checks.py`
+  的 patch 点同步改到新模块。
+- **删除范围**：`chat_message` + `chat_session` + 会话检查点线程（session 线程 +
+  `query_runs` 反查的旧 run 线程）。**`query_runs` 保留**（内部审计 / 知识缺口报表），
+  不回显给用户。正在回复中禁删由 Java `activeStreams` 判断（429）。
+- 测试：`tests/unit/test_session_delete.py`（只删目标会话 / 成功清理 / 越权拒绝）；
+  `test_shopping_search_guard.py` 增加回忆问题不触发导购。
+
+**验证**：全量 `pytest tests/unit tests/regression` **286 passed**；
+Mongo 实测删除会话后 `chat_message` / `chat_session` / `checkpoints` /
+`checkpoint_writes` 均无残留，`query_runs` 保留；新会话问「我刚才让你推荐什么了」
+→ 无检索（products=0），回答「这是咱们会话的第一条正式消息……」。
+
 ## 4. 已知陷阱（踩过的坑，务必注意）
 
 

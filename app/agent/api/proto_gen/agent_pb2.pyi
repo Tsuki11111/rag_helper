@@ -7,12 +7,18 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class ConverseRequest(_message.Message):
-    __slots__ = ("session_id", "message")
+    __slots__ = ("session_id", "message", "form_result", "enable_web_search", "stream")
     SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    FORM_RESULT_FIELD_NUMBER: _ClassVar[int]
+    ENABLE_WEB_SEARCH_FIELD_NUMBER: _ClassVar[int]
+    STREAM_FIELD_NUMBER: _ClassVar[int]
     session_id: str
     message: str
-    def __init__(self, session_id: _Optional[str] = ..., message: _Optional[str] = ...) -> None: ...
+    form_result: FormResult
+    enable_web_search: bool
+    stream: bool
+    def __init__(self, session_id: _Optional[str] = ..., message: _Optional[str] = ..., form_result: _Optional[_Union[FormResult, _Mapping]] = ..., enable_web_search: _Optional[bool] = ..., stream: _Optional[bool] = ...) -> None: ...
 
 class StopRequest(_message.Message):
     __slots__ = ("session_id", "run_id")
@@ -60,6 +66,18 @@ class HistoryRequest(_message.Message):
     limit: int
     def __init__(self, session_id: _Optional[str] = ..., limit: _Optional[int] = ...) -> None: ...
 
+class DeleteSessionRequest(_message.Message):
+    __slots__ = ("session_id",)
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    session_id: str
+    def __init__(self, session_id: _Optional[str] = ...) -> None: ...
+
+class DeleteSessionReply(_message.Message):
+    __slots__ = ("deleted",)
+    DELETED_FIELD_NUMBER: _ClassVar[int]
+    deleted: bool
+    def __init__(self, deleted: _Optional[bool] = ...) -> None: ...
+
 class Image(_message.Message):
     __slots__ = ("url", "caption")
     URL_FIELD_NUMBER: _ClassVar[int]
@@ -93,26 +111,96 @@ class ProductCard(_message.Message):
     def __init__(self, product_id: _Optional[str] = ..., name: _Optional[str] = ..., image: _Optional[str] = ..., price: _Optional[str] = ..., stock: _Optional[str] = ..., sales: _Optional[str] = ..., rating: _Optional[str] = ..., merchant_name: _Optional[str] = ..., spec_text: _Optional[str] = ..., category_name: _Optional[str] = ...) -> None: ...
 
 class HistoryMessage(_message.Message):
-    __slots__ = ("role", "text", "images", "ts", "trace", "products")
+    __slots__ = ("role", "text", "images", "ts", "trace", "products", "forms")
     ROLE_FIELD_NUMBER: _ClassVar[int]
     TEXT_FIELD_NUMBER: _ClassVar[int]
     IMAGES_FIELD_NUMBER: _ClassVar[int]
     TS_FIELD_NUMBER: _ClassVar[int]
     TRACE_FIELD_NUMBER: _ClassVar[int]
     PRODUCTS_FIELD_NUMBER: _ClassVar[int]
+    FORMS_FIELD_NUMBER: _ClassVar[int]
     role: str
     text: str
     images: _containers.RepeatedCompositeFieldContainer[Image]
     ts: str
     trace: _containers.RepeatedCompositeFieldContainer[Trace]
     products: _containers.RepeatedCompositeFieldContainer[ProductCard]
-    def __init__(self, role: _Optional[str] = ..., text: _Optional[str] = ..., images: _Optional[_Iterable[_Union[Image, _Mapping]]] = ..., ts: _Optional[str] = ..., trace: _Optional[_Iterable[_Union[Trace, _Mapping]]] = ..., products: _Optional[_Iterable[_Union[ProductCard, _Mapping]]] = ...) -> None: ...
+    forms: _containers.RepeatedCompositeFieldContainer[FormRequest]
+    def __init__(self, role: _Optional[str] = ..., text: _Optional[str] = ..., images: _Optional[_Iterable[_Union[Image, _Mapping]]] = ..., ts: _Optional[str] = ..., trace: _Optional[_Iterable[_Union[Trace, _Mapping]]] = ..., products: _Optional[_Iterable[_Union[ProductCard, _Mapping]]] = ..., forms: _Optional[_Iterable[_Union[FormRequest, _Mapping]]] = ...) -> None: ...
 
 class HistoryReply(_message.Message):
     __slots__ = ("messages",)
     MESSAGES_FIELD_NUMBER: _ClassVar[int]
     messages: _containers.RepeatedCompositeFieldContainer[HistoryMessage]
     def __init__(self, messages: _Optional[_Iterable[_Union[HistoryMessage, _Mapping]]] = ...) -> None: ...
+
+class FormOption(_message.Message):
+    __slots__ = ("value", "label")
+    VALUE_FIELD_NUMBER: _ClassVar[int]
+    LABEL_FIELD_NUMBER: _ClassVar[int]
+    value: str
+    label: str
+    def __init__(self, value: _Optional[str] = ..., label: _Optional[str] = ...) -> None: ...
+
+class FormField(_message.Message):
+    __slots__ = ("name", "label", "type", "required", "placeholder", "default_value", "options")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    LABEL_FIELD_NUMBER: _ClassVar[int]
+    TYPE_FIELD_NUMBER: _ClassVar[int]
+    REQUIRED_FIELD_NUMBER: _ClassVar[int]
+    PLACEHOLDER_FIELD_NUMBER: _ClassVar[int]
+    DEFAULT_VALUE_FIELD_NUMBER: _ClassVar[int]
+    OPTIONS_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    label: str
+    type: str
+    required: bool
+    placeholder: str
+    default_value: str
+    options: _containers.RepeatedCompositeFieldContainer[FormOption]
+    def __init__(self, name: _Optional[str] = ..., label: _Optional[str] = ..., type: _Optional[str] = ..., required: _Optional[bool] = ..., placeholder: _Optional[str] = ..., default_value: _Optional[str] = ..., options: _Optional[_Iterable[_Union[FormOption, _Mapping]]] = ...) -> None: ...
+
+class FormRequest(_message.Message):
+    __slots__ = ("form_id", "form_type", "title", "description", "fields", "submit_label", "expires_in_seconds", "meta")
+    class MetaEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: str
+        value: str
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
+    FORM_ID_FIELD_NUMBER: _ClassVar[int]
+    FORM_TYPE_FIELD_NUMBER: _ClassVar[int]
+    TITLE_FIELD_NUMBER: _ClassVar[int]
+    DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
+    FIELDS_FIELD_NUMBER: _ClassVar[int]
+    SUBMIT_LABEL_FIELD_NUMBER: _ClassVar[int]
+    EXPIRES_IN_SECONDS_FIELD_NUMBER: _ClassVar[int]
+    META_FIELD_NUMBER: _ClassVar[int]
+    form_id: str
+    form_type: str
+    title: str
+    description: str
+    fields: _containers.RepeatedCompositeFieldContainer[FormField]
+    submit_label: str
+    expires_in_seconds: int
+    meta: _containers.ScalarMap[str, str]
+    def __init__(self, form_id: _Optional[str] = ..., form_type: _Optional[str] = ..., title: _Optional[str] = ..., description: _Optional[str] = ..., fields: _Optional[_Iterable[_Union[FormField, _Mapping]]] = ..., submit_label: _Optional[str] = ..., expires_in_seconds: _Optional[int] = ..., meta: _Optional[_Mapping[str, str]] = ...) -> None: ...
+
+class FormResult(_message.Message):
+    __slots__ = ("form_id", "values")
+    class ValuesEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: str
+        value: str
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[str] = ...) -> None: ...
+    FORM_ID_FIELD_NUMBER: _ClassVar[int]
+    VALUES_FIELD_NUMBER: _ClassVar[int]
+    form_id: str
+    values: _containers.ScalarMap[str, str]
+    def __init__(self, form_id: _Optional[str] = ..., values: _Optional[_Mapping[str, str]] = ...) -> None: ...
 
 class SessionStart(_message.Message):
     __slots__ = ("session_id", "run_id")
@@ -155,16 +243,18 @@ class Usage(_message.Message):
     def __init__(self, calls: _Optional[int] = ..., failed: _Optional[int] = ..., total_tokens: _Optional[int] = ..., cost: _Optional[float] = ..., elapsed_ms: _Optional[int] = ..., unpriced_calls: _Optional[int] = ...) -> None: ...
 
 class FinalEvent(_message.Message):
-    __slots__ = ("answer", "images", "web_only", "products")
+    __slots__ = ("answer", "images", "web_only", "products", "forms")
     ANSWER_FIELD_NUMBER: _ClassVar[int]
     IMAGES_FIELD_NUMBER: _ClassVar[int]
     WEB_ONLY_FIELD_NUMBER: _ClassVar[int]
     PRODUCTS_FIELD_NUMBER: _ClassVar[int]
+    FORMS_FIELD_NUMBER: _ClassVar[int]
     answer: str
     images: _containers.RepeatedCompositeFieldContainer[Image]
     web_only: bool
     products: _containers.RepeatedCompositeFieldContainer[ProductCard]
-    def __init__(self, answer: _Optional[str] = ..., images: _Optional[_Iterable[_Union[Image, _Mapping]]] = ..., web_only: _Optional[bool] = ..., products: _Optional[_Iterable[_Union[ProductCard, _Mapping]]] = ...) -> None: ...
+    forms: _containers.RepeatedCompositeFieldContainer[FormRequest]
+    def __init__(self, answer: _Optional[str] = ..., images: _Optional[_Iterable[_Union[Image, _Mapping]]] = ..., web_only: _Optional[bool] = ..., products: _Optional[_Iterable[_Union[ProductCard, _Mapping]]] = ..., forms: _Optional[_Iterable[_Union[FormRequest, _Mapping]]] = ...) -> None: ...
 
 class ErrorEvent(_message.Message):
     __slots__ = ("message",)

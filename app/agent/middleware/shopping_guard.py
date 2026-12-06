@@ -56,6 +56,13 @@ _SELECTION_RE = re.compile(
 # 指代选择：「就这个」「就要它」
 _POINTER_RE = re.compile(r"就(?:这个|它|选它|要这个)|^就要它")
 
+# 回忆 / 元问题：「我刚才让你推荐什么了」「上一轮聊过什么」
+# 这类问题问的是**本会话**的对话本身，不是新的导购请求，不能触发强制检索
+_RECALL_RE = re.compile(
+    r"(刚才|刚刚|上一轮|上一条|前面)[^。！？\n]{0,12}(说|问|让|聊|推荐|提)"
+    r"[^。！？\n]{0,10}(什么|啥|哪些|哪几)"
+    r"|(聊过|说过|问过|推荐过)[^。！？\n]{0,6}(什么|啥)")
+
 # 重试指令：只发给模型，不展示给用户
 _RETRY_INSTRUCTION = (
     "【必须重新检索】你还没有查询本轮的在售商品，不能直接回答这个问题。"
@@ -97,6 +104,10 @@ def is_shopping_intent(text: str, messages: list = None) -> bool:
     if messages is not None and _recent_recommendation(messages):
         if _SELECTION_RE.match(text) or _POINTER_RE.search(text):
             return True
+
+    # 回忆 / 元问题问的是对话本身，不是导购；避免为了「回忆」去检索商品
+    if _RECALL_RE.search(text):
+        return False
 
     # 使用 / 售后 / 订单 / 政策问题优先排除（「我买的路由器怎么装」不是导购）
     if any(term in text for term in _OTHER_TERMS):

@@ -159,15 +159,20 @@ def ensure_session_owner(session_id: str, user_id: str = None, tenant_id: str = 
 
 def clear_history(session_id: str) -> int:
     """
-    清空指定会话的所有历史对话记录
+    清空指定会话的所有历史对话记录与会话归属
+
     :param session_id: 会话唯一标识，用于筛选要删除的记录
-    :return: 实际删除的文档数量，删除失败返回0
+    :return: 实际删除的消息文档数量，删除失败返回0
+
+    **归属行也一并删除**：`list_sessions` 是按 `chat_message` 聚合出来的，
+    只删消息后归属行成孤儿；同时删掉，下次同 id 认领时才会按「新会话」重建。
     """
     # 获取全局的HistoryMongoTool实例，使用单例模式避免重复创建数据库连接
     mongo_tool = get_history_mongo_tool()
     try:
         # 执行批量删除操作：删除所有session_id匹配的文档
         result = mongo_tool.chat_message.delete_many({"session_id": session_id})
+        mongo_tool.chat_session.delete_one({"session_id": session_id})
         # 记录删除成功日志，包含删除数量和会话ID，便于问题排查
         logger.info(f"Deleted {result.deleted_count} messages for session {session_id}")
         # 返回实际删除的数量（delete_many的返回对象包含deleted_count属性）

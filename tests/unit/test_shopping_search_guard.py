@@ -123,6 +123,13 @@ def test_selection_needs_a_prior_recommendation():
     assert is_shopping_intent("就这个", messages_with_products) is True
 
 
+def test_recall_question_is_not_shopping():
+    assert is_shopping_intent("我刚才让你推荐什么了") is False
+    assert is_shopping_intent("上一轮聊过什么") is False
+    # 问的是刚才推荐的商品本身：仍然算导购，需要重新检索拿最新价格
+    assert is_shopping_intent("你刚才推荐的路由器多少钱") is True
+
+
 def test_async_wrapper_retries_once():
     calls = []
 

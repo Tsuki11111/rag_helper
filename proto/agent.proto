@@ -50,6 +50,9 @@ message SessionInfo {
 message ListSessionsReply { repeated SessionInfo sessions = 1; }
 
 message HistoryRequest { string session_id = 1; int32 limit = 2; }
+message DeleteSessionRequest { string session_id = 1; }
+// deleted=false 表示会话本来就没有消息（幂等删除）；归属冲突由 RPC 直接 PERMISSION_DENIED
+message DeleteSessionReply { bool deleted = 1; }
 message Image { string url = 1; string caption = 2; }
 // 导购推荐的商品卡片（M11/M12）：平台渲染图片 / 价格 / 库存 / 销量 / 评分
 message ProductCard {
@@ -170,4 +173,6 @@ service AgentService {
   rpc Stop (StopRequest) returns (StopReply);
   rpc ListSessions (ListSessionsRequest) returns (ListSessionsReply);
   rpc GetHistory (HistoryRequest) returns (HistoryReply);
+  // 删除会话：清空消息 + 会话归属 + 检查点线程（Java 先在归属表校验，agent 再校验 x-user-id）
+  rpc DeleteSession (DeleteSessionRequest) returns (DeleteSessionReply);
 }

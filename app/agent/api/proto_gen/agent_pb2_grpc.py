@@ -54,6 +54,11 @@ class AgentServiceStub:
                 request_serializer=agent__pb2.HistoryRequest.SerializeToString,
                 response_deserializer=agent__pb2.HistoryReply.FromString,
                 _registered_method=True)
+        self.DeleteSession = channel.unary_unary(
+                '/agent.v1.AgentService/DeleteSession',
+                request_serializer=agent__pb2.DeleteSessionRequest.SerializeToString,
+                response_deserializer=agent__pb2.DeleteSessionReply.FromString,
+                _registered_method=True)
 
 
 class AgentServiceServicer:
@@ -85,6 +90,13 @@ class AgentServiceServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def DeleteSession(self, request, context):
+        """删除会话：清空消息 + 会话归属 + 检查点线程（Java 先在归属表校验，agent 再校验 x-user-id）
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_AgentServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -107,6 +119,11 @@ def add_AgentServiceServicer_to_server(servicer, server):
                     servicer.GetHistory,
                     request_deserializer=agent__pb2.HistoryRequest.FromString,
                     response_serializer=agent__pb2.HistoryReply.SerializeToString,
+            ),
+            'DeleteSession': grpc.unary_unary_rpc_method_handler(
+                    servicer.DeleteSession,
+                    request_deserializer=agent__pb2.DeleteSessionRequest.FromString,
+                    response_serializer=agent__pb2.DeleteSessionReply.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -217,6 +234,33 @@ class AgentService:
             '/agent.v1.AgentService/GetHistory',
             agent__pb2.HistoryRequest.SerializeToString,
             agent__pb2.HistoryReply.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def DeleteSession(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/agent.v1.AgentService/DeleteSession',
+            agent__pb2.DeleteSessionRequest.SerializeToString,
+            agent__pb2.DeleteSessionReply.FromString,
             options,
             channel_credentials,
             insecure,

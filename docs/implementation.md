@@ -1511,6 +1511,7 @@ service AgentService {
   rpc Stop (StopRequest) returns (StopReply);
   rpc ListSessions (ListSessionsRequest) returns (ListSessionsReply);
   rpc GetHistory (HistoryRequest) returns (HistoryReply);
+  rpc DeleteSession (DeleteSessionRequest) returns (DeleteSessionReply);
 }
 ```
 
@@ -1538,6 +1539,12 @@ Event.oneof {
 - 缺 `x-user-id` 时本机/自测放行（固定值 `local`）；生产应由 Java 侧保证注入；
 - 测试客户端 [grpc_client.py](../app/agent/api/grpc_client.py) 同时是给 Java 侧的
   参考实现（proto + 可跑样例 = 最小接口文档）。
+- `DeleteSession`（2026-12-06，additive）：`ensure_session_owner` 校验归属
+  （越权 `PERMISSION_DENIED`）→ `clear_history(session_id)`（删 `chat_message` +
+  `chat_session` 归属行）→ `delete_session_checkpoints(session_id)`（session 线程 +
+  `query_runs` 反查的旧 run 线程）。**`query_runs` 保留**（内部审计 / 知识缺口报表），
+  会话本来没有消息时返回 `deleted=false`（幂等）。正在回复中的禁删由 Java 侧
+  `activeStreams` 判断。
 
 ### 6.3 鉴权与安全边界
 
@@ -1624,14 +1631,15 @@ Event.oneof {
   而且**不需要迁移已被写坏的历史数据**（HANDOFF §3.15）。
 - `get_recent_messages(session_id, limit=10)`：先按 `_id` 倒序取最近 N 条，再反转；
   不能直接升序 + limit，否则超过 N 轮后喂给模型的是会话开头。
-- 删除会话时，通过 `query_runs` 反查该会话跑过的所有 `run_id`，逐个删除检查点线程
-  （检查点按 `run_id` 存，与 `session_id` 没有索引关联）。
+- 删除会话时，`clear_history` 同时删 `chat_message` 与该会话的 `chat_session` 归属行；
+  检查点通过 `query_runs` 反查该会话跑过的所有 `run_id`，逐个删除检查点线程
+  （检查点按 `run_id` 存，与 `session_id` 没有索引关联）。`query_runs` 本身保留。
 
 **多用户隔离（2026-10-20）**：
 
 - `chat_session` 记录每个 `session_id` 的 owner（user_id + tenant_id）。
-- `ensure_session_owner()` 是唯一入口：Converse / Stop / GetHistory 都先调用；
-  owner 不一致抛 `PermissionError`，gRPC 映射为 `PERMISSION_DENIED`。
+- `ensure_session_owner()` 是唯一入口：Converse / Stop / GetHistory / DeleteSession
+  都先调用；owner 不一致抛 `PermissionError`，gRPC 映射为 `PERMISSION_DENIED`。
 - `get_recent_messages(..., user_id=)` / `list_sessions(..., user_id=)` 支持过滤；
   gRPC 的 ListSessions/GetHistory 从 metadata 的 `x-user-id` 取值传入。
 - 老消息没有 `user_id`：首次认领时按 session_id 补齐（无需停机迁移）。
@@ -1676,7 +1684,8 @@ prompt_tokens / completion_tokens / cache_hit_tokens / latency_ms / cost / ok / 
   直接用 `get_retrieval_app()` 的无 saver 编译版；
 - 导入图接 saver，thread_id = `import_<task_id>`；启动时扫 `import_` 前缀续跑；
 - 删会话：`delete_thread(session_id)` + 按 `query_runs.trace_id` 清旧 run_id 线程
-  （见 `_delete_session_checkpoints`）。
+  （见 `app/clients/mongo_checkpoint_clients.py` 的 `delete_session_checkpoints`；
+  `query_service._delete_session_checkpoints` 只是兼容旧调用点的薄委托）。
 
 ### 7.5 任务状态（Redis）
 

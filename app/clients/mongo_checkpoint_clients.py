@@ -28,6 +28,7 @@ from pymongo.errors import PyMongoError
 from app.conf.storage_config import storage_config
 from app.core.logger import logger
 from app.core.unavailable_window import UnavailableWindow
+from app.clients.mongo_run_clients import get_query_run_tool
 
 # 检查点保留时长。state 里带着四路召回回来的切片正文，一次问答约 8 次检查点、几百 KB，
 # 所以 TTL 不是可有可无的 —— 不设就会无上限增长
@@ -139,3 +140,41 @@ def get_checkpointer() -> tuple[BaseCheckpointSaver, str]:
             f"；这段时间内中断/续跑不可用，服务重启即丢"
         )
     return _saver, _saver_kind
+
+
+def delete_session_checkpoints(session_id: str) -> int:
+    """删掉某个会话留下的检查点，返回删了几个线程（**尽力而为，不抛异常**）
+
+    主 agent 的检查点按 `session_id`（thread_id）存；导入图 / 评测仍按 `run_id` 存。
+    删会话要同时清这两类，否则只能等 7 天 TTL 回收 —— `query_runs` 里有
+    `(session_id → trace_id)`，可以反查旧的按 run_id 线程。
+
+    内存 saver 不跨进程，没有需要清的东西；清理失败也不该让「删除会话」整体失败，
+    残留检查点本来就有 TTL 兜底。
+    """
+    try:
+        trace_ids = [
+            r.get("trace_id")
+            for r in get_query_run_tool().collection.find(
+                {"session_id": session_id}, {"trace_id": 1})
+            if r.get("trace_id")
+        ]
+        saver, kind = get_checkpointer()
+        if kind != KIND_MONGO:
+            return 0
+        deleted = 0
+        try:
+            saver.delete_thread(session_id)   # 主 agent：thread_id = session_id
+            deleted += 1
+        except Exception as e:
+            logger.warning(f"[checkpointer] 删除会话线程失败（忽略）：{session_id}：{e}")
+        for trace_id in trace_ids:
+            try:
+                saver.delete_thread(trace_id)
+                deleted += 1
+            except Exception as e:
+                logger.warning(f"[checkpointer] 删除检查点失败（忽略）：{trace_id}：{e}")
+        return deleted
+    except Exception as e:
+        logger.warning(f"[checkpointer] 清理会话检查点失败（忽略）：{e}")
+        return 0

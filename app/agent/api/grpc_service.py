@@ -28,10 +28,12 @@ from app.conf.minio_config import normalize_image_url
 from app.agent.main_agent import run_main_agent
 from app.agent.common.events import build_final_event
 from app.clients.mongo_history_clients import (
+    clear_history,
     ensure_session_owner,
     get_recent_messages,
     list_sessions,
 )
+from app.clients.mongo_checkpoint_clients import delete_session_checkpoints
 from app.clients.mongo_user_clients import verify_key
 from app.conf.service_config import service_config
 from app.core.logger import logger
@@ -252,6 +254,25 @@ class AgentServiceServicer(agent_pb2_grpc.AgentServiceServicer):
                 forms=[_form_request(f) for f in (m.get("forms") or [])
                        if isinstance(f, dict)])
             for m in msgs])
+
+    def DeleteSession(self, request, context):
+        """删除会话：清消息 + 会话归属 + 检查点线程（幂等）。
+
+        与 HTTP `DELETE /history/{session_id}` 共用底层清理逻辑；权限按
+        `x-user-id` 校验归属，越权 PERMISSION_DENIED（Java 侧还会先查
+        `agent_sessions` 归属表，两层都过才删）。
+        """
+        ident = self._ident(context)
+        try:
+            ensure_session_owner(request.session_id, ident["user_id"], ident["tenant_id"])
+        except PermissionError as e:
+            context.abort(grpc.StatusCode.PERMISSION_DENIED, str(e))
+        deleted = clear_history(request.session_id)
+        threads = delete_session_checkpoints(request.session_id)
+        logger.info(f"[{NODE_NAME}] DeleteSession：session={request.session_id} "
+                    f"messages={deleted} checkpoint_threads={threads} "
+                    f"user={ident['user_id']}")
+        return agent_pb2.DeleteSessionReply(deleted=bool(deleted))
 
 
 def serve() -> None:
