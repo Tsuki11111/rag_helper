@@ -49,7 +49,7 @@
 - **进化 M0–M5 完成**：统一询问入口、subagent 编排、HTTP/SSE + gRPC、执行流界面。
 - **电商客服能力 M6–M13 完成**：真实订单查询、物流摘要、AI 导购 / 商品卡、
   智能下单 / 退款草稿、催发货 / 催退款（2026-12-06 起免确认，Java 直接发平台通知，
-  成功后回访安抚用户）；**M32 订单进展关注已实现（2026-12-06）**：`watch_order` +
+  成功后回访安抚用户；催退款允许 `REFUNDING` / `AFTER_SALE` 售后中）；**M32 订单进展关注已实现（2026-12-06）**：`watch_order` +
   `order-watch-fired` 固定模板回访，Java 在发货 / 退款完成时主动写 assistant 消息
   （不轮询、不让模型编物流金额，§3.159）。
 - **企业化改造 8/16**（Phase 1 / 2）；评估 P0 / P1 完成，**P3 LLM-as-Judge MVP 完成（2026-10-26）**，P5 部分。
@@ -3261,7 +3261,7 @@ C 批量草稿、D 会话内表单）。
 | 部分 | 实现 |
 |---|---|
 | A 失败分类 + 只读重试 | `its_mygo_client.call` 把失败分 `unauthorized / transient / business`；只读调用（查订单/目录/地址/预检）对超时、429、5xx **重试 2 次**（0.3/0.6s 退避、逐次留痕）；写操作**绝不重试**，返回「这次操作没有提交成功」；业务拒绝原样转述 +「重试无效」 |
-| B 动作前预检 | `prepare_order` 先核对商品在售 / SKU / 库存 / 地址；`prepare_refund` 只允许 PAID/SHIPPED/COMPLETED；催发货只允许 PAID、催退款只允许 REFUNDING；不通过返回「预检未通过：…」且**不调写接口**。目录接口只能拉全量（limit 200），超限时对缺失商品跳过校验（best-effort，Java 终判） |
+| B 动作前预检 | `prepare_order` 先核对商品在售 / SKU / 库存 / 地址；`prepare_refund` 只允许 PAID/SHIPPED/COMPLETED；催发货只允许 PAID、催退款允许 REFUNDING / AFTER_SALE；不通过返回「预检未通过：…」且**不调写接口**。目录接口只能拉全量（limit 200），超限时对缺失商品跳过校验（best-effort，Java 终判） |
 | C 批量草稿 | 新增 `prepare_refunds` / `prepare_urge_shipments` / `prepare_urge_refunds`：接受列表或分隔字符串、去重保序、单次 ≤10 单、逐单调用、单条失败不中断、汇总「成功 N / 失败 M」；仍是**逐张确认卡片** |
 | D 会话内表单 | 只出**协议设计**（`FormRequest` / `FormField` 字段、`form_result` 回传、`form_id` 防重放），写进 requirements §2.10；**Java 侧已于 2026-11-07 评审通过**（结论见评审稿 §9）；未改 proto，待实现 |
 
@@ -5879,6 +5879,20 @@ trace 为「查询订单 → 通知商家催发货」，模型定位到订单 84
 **验证**：`test_order_actions_checks.py` 新增关注工具用例（默认发货 / 中文归一 /
 非法目标 / 状态预检 / 自动关注提示），`test_order_watch_fired_graph_checks.py`
 覆盖发货 / 退款模板与幂等；`tests/unit + tests/regression` 共 300 条全绿。
+
+### 3.160 修复：售后中（AFTER_SALE）也能催退款（2026-12-06）
+
+**背景**：ItsMyGo D59 把售后订单的状态从原状态切成 `AFTER_SALE`（售后中），但本仓库
+`rules.py` 的 `URGE_REFUNDABLE_STATUSES` 仍只有 `REFUNDING`：顾客对售后中的订单催退款，
+预检直接返回「当前状态（售后中）不可催退款」——恰好把最该能催的场景拦掉了。
+
+**实现**：`URGE_REFUNDABLE_STATUSES = {"REFUNDING", "AFTER_SALE"}`。催发货仍只允许
+`PAID`；申请退款预检仍只允许 `PAID / SHIPPED / COMPLETED`（售后中不再发起新售后，
+ItsMyGo 前端也已隐藏入口）。Java 侧 `AgentUrgeActionService` 同步放开
+`REFUNDING / AFTER_SALE`，`AFTER_SALE` 的商家通知文案标注「售后处理中」。
+
+**验证**：`tests/unit + tests/regression` 300 条全绿；联合栈实测对售后中订单催退款，
+商家收到 `URGE_REFUND` 通知（内容「当前状态：售后处理中」），客服回复已联系商家并自动关注。
 
 ## 4. 已知陷阱（踩过的坑，务必注意）
 

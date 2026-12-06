@@ -1138,7 +1138,8 @@ Java 在 prepare 内校验订单归属、状态与 10 分钟冷却后，立即�
 交代后续；主提示同步规定回访结构与「不承诺时效 / 补偿 / 做不到的跟进」，
 话术规范里的催办模板也按回访改写。
 **agent 不持有确认能力，模型也不能指定用户、金额或地址以外的业务参数**。
-催发货仅允许 `PAID` 且未发货的订单，催退款仅允许 `REFUNDING`；Java 发送前都会重新校验状态。
+催发货仅允许 `PAID` 且未发货的订单，催退款允许 `REFUNDING`（旧整单退款）或 `AFTER_SALE`
+（售后中，ItsMyGo D59）；Java 发送前都会重新校验状态。
 
 **催发货执行图（M8，旧确认链路）**：`shipment_graph.py` 用 LangGraph `StateGraph` 串
 `nodes/` 下的 `send_merchant_message → compose_reply → save_reply`；状态定义在
@@ -1284,7 +1285,7 @@ agent.stream({"messages": messages},
   核对地址 id 存在；目录正好取满上限时视为可能被截断，对「没取到的商品」跳过校验
   （best-effort，交给 Java 终判）；
 - 退款：订单状态必须属于 `PAID / SHIPPED / COMPLETED`；
-- 催发货：必须 `PAID`；催退款：必须 `REFUNDING`；
+- 催发货：必须 `PAID`；催退款：必须 `REFUNDING` 或 `AFTER_SALE`（售后中）；
 - 不通过时返回「预检未通过：…」，**不调用写接口**，主 agent 把原因如实转述并给可选做法。
 
 **批量草稿**（`prepare_refunds` / `prepare_urge_shipments` / `prepare_urge_refunds`）：
