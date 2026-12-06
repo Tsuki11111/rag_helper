@@ -5631,6 +5631,29 @@ checkpointer / 摘要完全没用上。D48 定下「checkpointer 管模型状态
 **已知限制**：`after_agent` 只在图正常结束时触发；用户暂停、表单 interrupt、
 wall-clock 超时都不会接地 —— 与旧实现「只有拿到回复才校验」一致。
 
+### 3.152 修复：商品卡「让买小购下单」草稿生成失败（2026-12-06）
+
+**现象**：顾客点商品卡上的「让买小购下单」，智能体回答缺少 skuId 等参数 /
+「下单草稿这边没生成成功」，确认卡片出不来。
+
+**根因**：D48 Phase 1 把 `prepare_order` 包成 `@tool(args_schema=_PrepareOrderArgs)` 后，
+LangChain 校验会把 `items` 每行转成 `_OrderItem` **Pydantic 模型实例**再传给工具函数；
+`OrderActionService.prepare_order` 按 dict 处理（`isinstance(raw, dict)` / `raw.get`），
+于是每行都被判成「商品行格式不正确」，模型重试多次仍失败，最后只能让用户确认数量/转人工。
+测试一直直接取 `.func` 调业务函数，绕过了 args_schema，所以没拦住。
+
+**改动**：
+- 工具适配层把模型实例转回普通字典再交给服务：
+  `[item.model_dump() if isinstance(item, BaseModel) else item for item in items]`；
+- `prompts/main_agent.prompt` 明确：商品卡按钮只带商品名 / 规格、不含 id，
+  下单前先用 `search_products` 拿 productId / skuId，**不要向用户索要内部 id**；
+- 新增回归用例 `test_prepare_order_tool_accepts_args_schema_models`（走 `.invoke`，
+  断言服务层拿到 dict）。
+
+**验证**：联合栈实测同一句「帮我买这个商品：兄弟 HAK 180 烫金机」→ 生成
+`CREATE_ORDER / PENDING_CONFIRM` 草稿（productId=1734、skuId=156、数量 1、默认地址）；
+全量 pytest **278 passed**。
+
 ## 4. 已知陷阱（踩过的坑，务必注意）
 
 

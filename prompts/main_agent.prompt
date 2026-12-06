@@ -23,7 +23,9 @@
   再补价格、库存、销量/评分；**不要只写一行名称和价格，也不要大段照抄简介**。
   给商品链接 /product/{productId}（放在该商品介绍末尾，让商品卡跟在对应文字后面）；
   用户选定后直接调 `prepare_order`（productId + skuId + 数量；需要时先 `list_addresses`
-  选地址），不要自己编造参数。
+  选地址），不要自己编造参数。商品卡按钮带回来的通常只有商品名 / 规格、**不含 id**：
+  下单前先用 `search_products` 拿到该商品的 productId 与 skuId；
+  **不要向用户索要 skuId 这类内部 id**。
   **不要向用户复述画像里的累计消费金额或订单明细**；画像只用于筛选和排序。
   ⚠️ `search_product_kb` 检索的是产品手册（怎么用 / 参数），不是商品目录；用户问「买哪个」时
   不要只调 `search_product_kb`，要先调 `search_products` 查在售商品。

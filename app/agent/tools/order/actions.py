@@ -76,7 +76,11 @@ def prepare_order(items: list[dict], address_id: int | None = None) -> str:
         {"productId": 1, "skuId": 2, "quantity": 1}
     :param address_id: 收货地址 id；不传则用默认地址
     """
-    return _service().prepare_order(items, address_id=address_id)
+    # args_schema 校验后，每行会被 LangChain 转成 _OrderItem 模型实例；服务层按
+    # dict 处理（持仓/价格回查都走 .get），这里转回普通字典再交下去。
+    rows = [item.model_dump() if isinstance(item, BaseModel) else item
+            for item in items]
+    return _service().prepare_order(rows, address_id=address_id)
 
 
 @tool("prepare_refund", args_schema=_RefundArgs)

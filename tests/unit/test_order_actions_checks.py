@@ -326,3 +326,28 @@ CHECKS = [
 @pytest.mark.parametrize("name,fn", CHECKS, ids=[n for n, _ in CHECKS])
 def test_order_actions_pure(name, fn):
     assert fn() == []
+
+
+def test_prepare_order_tool_accepts_args_schema_models(monkeypatch):
+    """走 LangChain args_schema 时每行会被转成 _OrderItem；工具必须转回 dict 再交给服务。
+
+    2026-12-06 实测 bug：`prepare_order.invoke(...)` 时服务层拿到的是模型实例，
+    `isinstance(raw, dict)` 判断失败，用户点「让买小购下单」后草稿永远生成不了。
+    """
+    captured = {}
+
+    class _Service:
+        def prepare_order(self, items, address_id=None):
+            captured["items"] = items
+            captured["address_id"] = address_id
+            return "ok"
+
+    monkeypatch.setattr(_aa, "_service", lambda: _Service())
+    result = _aa.prepare_order.invoke({
+        "items": [{"productId": 1734, "skuId": 156, "quantity": 2}],
+        "address_id": 1589,
+    })
+    assert result == "ok"
+    assert captured["items"] == [{"productId": 1734, "skuId": 156, "quantity": 2}]
+    assert all(isinstance(row, dict) for row in captured["items"])
+    assert captured["address_id"] == 1589
