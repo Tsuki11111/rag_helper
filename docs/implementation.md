@@ -1123,7 +1123,10 @@ order-service 的 `query_orders` 回调 Java `POST /internal/agent/orders/query`
 Java 在 prepare 内校验订单归属、状态与 10 分钟冷却后，立即写商家平台通知
 （`URGE_SHIPMENT` / `URGE_REFUND`，平台自营店通知管理员），动作直接落 `SUCCEEDED / FAILED`；
 工具返回「已直接给商家发送…平台通知（无需用户确认）」。不再写顾客—商家会话，
-也不再触发内部事件 / 执行图。
+也不再触发内部事件 / 执行图。工具返回末尾固定附一条**回访提示**（常量
+`URGE_FOLLOWUP_HINT`），要求主 agent 先说明已替用户联系商家，再站在用户角度共情安抚、
+交代后续；主提示同步规定回访结构与「不承诺时效 / 补偿 / 做不到的跟进」，
+话术规范里的催办模板也按回访改写。
 **agent 不持有确认能力，模型也不能指定用户、金额或地址以外的业务参数**。
 催发货仅允许 `PAID` 且未发货的订单，催退款仅允许 `REFUNDING`；Java 发送前都会重新校验状态。
 
@@ -1320,7 +1323,7 @@ agent.stream({"messages": messages},
 
 **目标**：把话术规范从「静态提示词」扩成可按场景检索的轻量 FAQ，回答前取 2~3 条参考。
 
-- **数据**：`data/tone_faq.json`（18 条：退款/物流/催办/质量/议价/投诉/安抚等）；
+- **数据**：`data/tone_faq.json`（19 条：退款/物流/催办回访/质量/议价/投诉/安抚等）；
   独立 Milvus 集合 `kb_tone_faq`（`faq_id` 主键 + scenario/question/answer/tags +
   dense_vector 1536，HNSW/COSINE），与 `kb_chunks` 隔离。
 - **导入**：`python -m scripts.import_tone_faq`：建集合（不存在才建）+ 批量 embedding +

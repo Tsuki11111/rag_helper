@@ -1,6 +1,8 @@
 """订单动作应用服务：预检、草稿文案与批量编排。
 
-只生成 PENDING_CONFIRM 草稿，不执行；执行由 Java 在用户确认后完成。
+下单 / 退款只生成 PENDING_CONFIRM 草稿，执行由 Java 在用户确认后完成；
+催发货 / 催退款校验通过后由 Java 直接给商家发平台通知（免确认），
+工具返回里附带回访提示，引导主 agent 安抚用户。
 """
 from collections.abc import Callable
 
@@ -17,6 +19,13 @@ from app.conf.order_service_config import order_service_config
 
 # 与 Java AgentOrderDraftBuilder 的约束一致：购买数量 1–99
 MAX_ITEM_QUANTITY = 99
+
+# 催办成功后附在工具返回里的回访要求：模型最容易照着工具返回组织回复，
+# 只写在系统提示里容易被忽略。
+URGE_FOLLOWUP_HINT = (
+    "回访提示：回复用户时先说明已替用户通过平台通知联系商家，"
+    "再站在用户角度真诚安抚、交代后续；不要只报状态，不承诺具体时效或补偿。"
+)
 
 
 class OrderActionService:
@@ -209,7 +218,8 @@ class OrderActionService:
             "已直接给商家发送催发货平台通知（无需用户确认）。\n"
             f"订单 {summary.get('orderNo') or no}，"
             f"店铺 {summary.get('merchantName') or '未知'}，"
-            f"当前状态 {summary.get('statusLabel') or '未知'}。")
+            f"当前状态 {summary.get('statusLabel') or '未知'}。\n"
+            f"{URGE_FOLLOWUP_HINT}")
 
     def prepare_urge_refund(self, order_no: str) -> str:
         """催退款：校验通过后 Java 立即给商家发平台通知，不再需要用户确认。"""
@@ -232,7 +242,8 @@ class OrderActionService:
             f"订单 {summary.get('orderNo') or no}，"
             f"店铺 {summary.get('merchantName') or '未知'}，"
             f"当前状态 {summary.get('statusLabel') or '未知'}，"
-            f"退款原因 {summary.get('refundReason') or '未填写'}。")
+            f"退款原因 {summary.get('refundReason') or '未填写'}。\n"
+            f"{URGE_FOLLOWUP_HINT}")
 
     @staticmethod
     def clean_order_nos(order_nos: str | list[str] | tuple[str, ...]) -> list[str]:
@@ -277,6 +288,7 @@ class OrderActionService:
         if succeeded:
             if sent_directly:
                 lines.append("已直接通知商家（无需确认）：" + "、".join(succeeded))
+                lines.append(URGE_FOLLOWUP_HINT + "批量请合并成一段，不逐单重复安抚。")
             else:
                 lines.append("已生成草稿（**尚未发送**，请逐张确认）：" + "、".join(succeeded))
         if failed:
