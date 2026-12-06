@@ -10,7 +10,7 @@ def test_main_prompt_requires_urge_followup():
     assert "不逐单重复安抚" in text
     assert "催办没成功时" in text
     assert "不要猜商家接下来会怎么处理" in text
-    assert "订单状态 / 发货问题必须本轮查单" in text
+    assert "订单状态 / 发货 / 退款问题必须本轮查单" in text
     assert "不要拿历史消息里的订单、状态或物流回答" in text
     assert "历史消息里的订单状态" in text
 

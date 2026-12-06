@@ -5913,6 +5913,35 @@ ItsMyGo 侧新增 `POST /internal/agent/after-sales/query`，`orders/query` 加 
 联合栈实测客服按 `AS20261206171555617540` 查到「已退款 ¥1099 · 联想海豚系列打印机」，
 按「打印机订单」列出 4 笔含该单。
 
+### 3.162 优化：抱怨退款慢直接催退款（含售后待审核，2026-12-06）
+
+**现象**：顾客问「我买的路由器怎么还不退款」（订单售后中、售后单待审核），买小购只查了
+售后单，回复「目前是待审核、已退 ¥0.00」并问「要不要我帮您关注这笔售后单」，没有直接
+催商家处理。
+
+**根因**：主提示的催退款规则还停在「先用 `query_orders` 确认订单是退款中（REFUNDING），
+再 `prepare_urge_refund`」——ItsMyGo D59 之后售后订单是 `AFTER_SALE`，规则没覆盖；
+也没有「用户抱怨退款慢 = 催退款意图」的规则；`order_guard` 的意图词没有「退款」，
+这轮模型没有被要求补查或催办。
+
+**改动**
+- `prompts/main_agent.prompt`：订单 / 发货 / 退款问题都必须本轮查单；新增「抱怨退款慢就是
+  催退款意图」——订单处于 `REFUNDING` 或 `AFTER_SALE`（含售后单「待审核」）时直接
+  `prepare_urge_refund`，不要只答复当前状态，也不要只问「要不要帮您关注」。
+- `tools/order/actions.py`：`prepare_urge_refund` / `prepare_urge_refunds` 描述补
+  `AFTER_SALE` 与「用户抱怨退款慢时也应主动调用」。
+- `middleware/order_guard.py`：意图词补「退款」；重试指令补「退款中 / 售后中直接催退款」。
+- 测试：`test_order_intent_guard.py` 补 4 条意图判定 + 抱怨退款重试指令断言；主提示回归
+  新增 `_check_refund_complaint_urge_rule`，工具描述回归新增
+  `_check_urge_refund_description_covers_complaints`；`test_prompt_urge_followup.py`
+  的标题断言跟随新措辞。
+
+**验证**：`pytest tests/unit tests/regression` **306 passed**。联合栈实测同一句
+「我买的路由器怎么还不退款」（订单 843 / 售后单 `AS20261206200857319031` 待审核）：
+执行流第 8 步「通知商家催退款」，`agent_actions` 落 `URGE_REFUND SUCCEEDED`（id=105），
+回复改为「已经通过平台通知帮您联系商家催办了……退款完成时会主动回访告诉您」，
+不再只报待审核、也不再问要不要关注。
+
 ## 4. 已知陷阱（踩过的坑，务必注意）
 
 

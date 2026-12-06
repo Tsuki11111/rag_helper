@@ -402,11 +402,27 @@ def _check_watch_order() -> list:
     return problems
 
 
+def _check_urge_refund_description_covers_complaints() -> list:
+    """催退款工具描述要写清「售后中也能催、抱怨即催」，模型才会主动调用。
+
+    2026-12-06 实测：售后待审核时模型只查售后、不催商家；描述只写「校验通过直接通知」，
+    没提 AFTER_SALE 和「用户抱怨退款慢时也应调用」。
+    """
+    problems: list = []
+    desc = getattr(_aa.prepare_urge_refund, "description", "") or ""
+    for marker in ("REFUNDING", "AFTER_SALE", "还没退款"):
+        if marker not in desc:
+            problems.append(f"催退款工具描述缺少触发条件：{marker}")
+    return problems
+
+
 CHECKS = [
     ("_check_order_actions_tools", _check_order_actions_tools),
     ("_check_order_precheck", _check_order_precheck),
     ("_check_batch_actions", _check_batch_actions),
     ("_check_watch_order", _check_watch_order),
+    ("_check_urge_refund_description_covers_complaints",
+     _check_urge_refund_description_covers_complaints),
 ]
 
 @pytest.mark.parametrize("name,fn", CHECKS, ids=[n for n, _ in CHECKS])

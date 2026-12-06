@@ -809,6 +809,22 @@ def _check_reply_product_reconcile() -> list:
 _DIM = "\033[90m" if sys.stdout.isatty() else ""
 _RESET = "\033[0m" if sys.stdout.isatty() else ""
 
+def _check_refund_complaint_urge_rule() -> list:
+    """回归：用户抱怨退款慢时必须直接催退款（含售后中 / 售后单待审核）。
+
+    2026-12-06 实测：顾客问「我买的路由器怎么还不退款」，只调了 query_after_sales，
+    回复「待审核」并问要不要关注——提示词里的催退款规则还停在 REFUNDING，且没有
+    「抱怨即催」的规则。这里锁住提示词，防止再退化。
+    """
+    problems: list = []
+    prompt = main_agent_system_prompt()
+    for marker in ("怎么还不退款", "AFTER_SALE", "prepare_urge_refund",
+                   "不要只答复当前状态"):
+        if marker not in prompt:
+            problems.append(f"主提示词缺少退款催办规则：{marker}")
+    return problems
+
+
 def _check_tone_guide_wired() -> list:
     """
     回归：话术规范是单一来源（prompts/tone_guide.prompt），且**确实注入两处「说话」的提示词**
@@ -1244,6 +1260,7 @@ PURE_CHECKS = [
     ("_check_trace_events", _check_trace_events),
     ("_check_reply_image_reconcile", _check_reply_image_reconcile),
     ("_check_reply_product_reconcile", _check_reply_product_reconcile),
+    ("_check_refund_complaint_urge_rule", _check_refund_complaint_urge_rule),
     ("_check_tone_guide_wired", _check_tone_guide_wired),
     ("_check_rag_task_outcome_shape", _check_rag_task_outcome_shape),
     ("_check_invoke_rag_subgraph_accounting", _check_invoke_rag_subgraph_accounting),

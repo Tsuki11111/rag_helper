@@ -1,4 +1,4 @@
-"""OrderIntentGuardMiddleware：订单 / 催发货意图下没查单就直接回答时重问一次。"""
+"""OrderIntentGuardMiddleware：订单 / 催办意图下没查单就直接回答时重问一次。"""
 import asyncio
 
 from langchain.agents.middleware.types import ModelRequest, ModelResponse
@@ -23,11 +23,16 @@ def test_intent_detection():
     assert is_order_intent("帮我催一下发货") is True
     assert is_order_intent("物流到哪了") is True
     assert is_order_intent("几天了怎么还没发货") is True
+    # 抱怨退款慢属于催退款意图（售后单待审核也一样）
+    assert is_order_intent("我买的路由器怎么还不退款") is True
+    assert is_order_intent("退款怎么还没到账") is True
     # 政策 / 规则 / 时效类问题不查订单
     assert is_order_intent("发货规则是什么") is False
     assert is_order_intent("一般多久发货") is False
     assert is_order_intent("物流费用怎么算") is False
     assert is_order_intent("退款多久到账") is False
+    assert is_order_intent("退款规则是什么") is False
+    assert is_order_intent("售后规则在哪里看") is False
     # 回忆 / 元问题问的是对话本身
     assert is_order_intent("我刚才问的订单是什么") is False
     # 导购问题由 shopping_guard 处理
@@ -54,6 +59,27 @@ def test_direct_answer_without_query_is_retried():
     # 重试指令只加在请求里，不写回原请求
     assert len(request.messages) == 1
     assert result.result[0].tool_calls[0]["name"] == "query_orders"
+
+
+def test_refund_complaint_retry_mentions_urge_refund():
+    """抱怨退款慢时，重试指令要明确要求催退款（不只是查状态）。"""
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        if len(calls) == 1:
+            return _response(text="您的售后单目前是待审核状态。")
+        return _response(tool_calls=[{
+            "name": "prepare_urge_refund", "args": {"order_no": "NO123"}, "id": "u1"}])
+
+    request = _request([HumanMessage(content="我买的路由器怎么还不退款")])
+    result = OrderIntentGuardMiddleware().wrap_model_call(request, handler)
+
+    assert len(calls) == 2
+    retry_message = calls[1].messages[-1]
+    assert isinstance(retry_message, HumanMessage)
+    assert "prepare_urge_refund" in retry_message.content
+    assert result.result[0].tool_calls[0]["name"] == "prepare_urge_refund"
 
 
 def test_query_already_executed_is_not_retried():

@@ -108,7 +108,11 @@ def prepare_urge_shipment(order_no: str) -> str:
 
 @tool("prepare_urge_refund", args_schema=_OrderNoArgs)
 def prepare_urge_refund(order_no: str) -> str:
-    """催退款：校验通过后**直接给商家发平台通知**，无需用户确认。"""
+    """催退款：校验通过后**直接给商家发平台通知**，无需用户确认。
+
+    订单处于退款中（REFUNDING）或售后中（AFTER_SALE，含售后单待审核）时调用；
+    用户抱怨退款慢、问为什么还没退款 / 还没到账时也应主动调用，不要只答复状态。
+    """
     return _service().prepare_urge_refund(order_no)
 
 
@@ -136,5 +140,8 @@ def prepare_urge_shipments(order_nos: list[str]) -> str:
 
 @tool("prepare_urge_refunds", args_schema=_BatchOrderNosArgs)
 def prepare_urge_refunds(order_nos: list[str]) -> str:
-    """批量催退款：逐单校验通过后**直接给商家发平台通知**，无需确认。"""
+    """批量催退款：逐单校验通过后**直接给商家发平台通知**，无需确认。
+
+    每单都要求处于退款中（REFUNDING）或售后中（AFTER_SALE）；用户抱怨多笔退款慢时用。
+    """
     return _service().prepare_urge_refunds(order_nos)
